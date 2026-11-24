@@ -6,6 +6,7 @@ import { Scalar } from "@babylonjs/core/Maths/math.scalar";
 import type { Vector3 } from "@babylonjs/core/Maths/math";
 import { GipsyDangerRig } from "./rig";
 import { GipsyDangerAnimator } from "./animator";
+import { GIPSY_WEAPON_MESH_IDS } from "./modelMetaData";
 import { getGroundElevation } from "../../../world/cityGrid";
 import type { CharacterMode, ICharacter } from "../../common/types";
 
@@ -29,10 +30,10 @@ export class GipsyDanger implements ICharacter {
     this.meshes = meshes;
     this.skeleton = skeleton;
 
-    // 1. Mesh visibility & cleanup (hide arm blades for clean fist combat)
+    // 1. Mesh visibility & cleanup (hide arm blades & weapons for clean fist combat)
     this.meshes.forEach((m) => {
       m.alwaysSelectAsActiveMesh = true;
-      if (m.name === "Object_9" || m.name === "Object_11") {
+      if ((GIPSY_WEAPON_MESH_IDS as readonly string[]).includes(m.name)) {
         m.setEnabled(false);
       }
     });
@@ -116,7 +117,7 @@ export class GipsyDanger implements ICharacter {
 
   /**
    * Translates and turns Gipsy Danger:
-   * - Continuous Hold-to-Turn: if angle difference > 20° (0.35 rad), pivot march in-place at 1.45 rad/s
+   * - Continuous Hold-to-Turn: if angle difference > 20° (0.35 rad), pivot march in-place at 0.80 rad/s (~27°/stomp)
    * - Aligned (<= 20°): stride forward at 16 m/s
    * - No keys: idle
    */
@@ -146,9 +147,10 @@ export class GipsyDanger implements ICharacter {
     const turnThreshold = isWalking ? 1.2 : 0.35;
 
     if (Math.abs(diff) > turnThreshold) {
-      // Hold-to-Turn pivot stomp at 1.45 rad/s with zero translation
-      this.meshes[0].rotation.y += Math.sign(diff) * Math.min(1.45 * deltaTime, Math.abs(diff));
-      this.animator.setTurnDirection(Math.sign(diff));
+      // 180° reversal bias: if nearly opposite (~PI), consistently turn Clockwise (+1) so right leg lifts first
+      const dirSign = Math.abs(diff) > Math.PI - 0.05 ? 1 : Math.sign(diff);
+      this.meshes[0].rotation.y += dirSign * Math.min(0.80 * deltaTime, Math.abs(diff));
+      this.animator.setTurnDirection(dirSign);
       if (this.animator.mode !== "turn") {
         this.animator.mode = "turn";
       }

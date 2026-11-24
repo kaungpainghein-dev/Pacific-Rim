@@ -94,7 +94,7 @@ export class GameArenaScreen implements IGameScreen {
       const shake = this.cameraTrauma * this.cameraTrauma;
       this.camera.target.copyFromFloats(
         this.baseCameraTarget.x + (Math.random() - 0.5) * shake * 1.8,
-        this.baseCameraTarget.y + (Math.random() - 0.5) * shake * 1.8,
+        this.baseCameraTarget.y + (Math.random() - 0.5) * shake * 2.2,
         this.baseCameraTarget.z + (Math.random() - 0.5) * shake * 1.8
       );
       this.cameraTrauma = Math.max(0, this.cameraTrauma - deltaTime * 3.5);
@@ -163,7 +163,7 @@ export class GameArenaScreen implements IGameScreen {
           : new Vector3(foot === "left" ? -4 : 4, 0, 0);
 
         this.world?.triggerWaterRipple(footPos, 1.0);
-        this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.35);
+        this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.68);
       };
 
       // Heavy punch impact shockwave and camera impulse
@@ -205,18 +205,22 @@ export class GameArenaScreen implements IGameScreen {
   private initInputs(): void {
     const btnIdle = document.getElementById("btn-idle");
     const btnWalk = document.getElementById("btn-walk");
+    const btnTurn = document.getElementById("btn-turn");
     const btnPunch = document.getElementById("btn-punch");
 
-    const setMode = (mode: "idle" | "walk") => {
+    const setMode = (mode: "idle" | "walk" | "turn") => {
       if (this.player && !this.player.isAttacking) {
         this.player.setMode(mode);
+        if (mode === "turn") this.player.animator.setTurnDirection(1);
         btnIdle?.classList.toggle("active", mode === "idle");
         btnWalk?.classList.toggle("active", mode === "walk");
+        btnTurn?.classList.toggle("active", mode === "turn");
       }
     };
 
     if (btnIdle) btnIdle.onclick = () => setMode("idle");
     if (btnWalk) btnWalk.onclick = () => setMode("walk");
+    if (btnTurn) btnTurn.onclick = () => setMode("turn");
     if (btnPunch) btnPunch.onclick = () => this.player?.triggerAttack();
 
     this.keydownHandler = (ev: KeyboardEvent) => {
@@ -231,6 +235,7 @@ export class GameArenaScreen implements IGameScreen {
       }
       if (key === "1") setMode("idle");
       if (key === "2") setMode("walk");
+      if (key === "3") setMode("turn");
       if (key === "g") {
         this.player?.setGuard(true);
       }

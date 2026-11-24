@@ -55,6 +55,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   public onFootstepImpact?: (foot: "left" | "right") => void;
   public onPunchImpact?: () => void;
   private lastFootStepPhase: number = 0;
+  private walkTime: number = 0;
 
   constructor(rig: GipsyDangerRig) {
     this.rig = rig;
@@ -106,9 +107,10 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     } else {
       switch (this._mode) {
         case "walk":
+          this.walkTime += deltaTime;
           this.lastFootStepPhase = evaluateWalk(
             this.rig,
-            this.time,
+            this.walkTime,
             this.lastFootStepPhase,
             this.onFootstepImpact,
             this.stairFactor
@@ -117,12 +119,15 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         case "turn":
           this.turnTime += deltaTime;
           evaluateTurn(this.rig, this.turnTime, this.turnDir);
-          const currTurnSin = Math.sin(this.turnTime * 2.6);
-          if (this.onFootstepImpact) {
+          const legTime = Math.max(0, this.turnTime - 0.20);
+          const currTurnSin = legTime > 0 ? Math.sin(legTime * 2.6) : 0;
+          if (this.onFootstepImpact && legTime > 0) {
+            const firstFoot: "left" | "right" = this.turnDir > 0 ? "left" : "right";
+            const secondFoot: "left" | "right" = this.turnDir > 0 ? "right" : "left";
             if (this.prevTurnSin > 0 && currTurnSin <= 0) {
-              this.onFootstepImpact("left");
+              this.onFootstepImpact(firstFoot);
             } else if (this.prevTurnSin < 0 && currTurnSin >= 0) {
-              this.onFootstepImpact("right");
+              this.onFootstepImpact(secondFoot);
             }
           }
           this.prevTurnSin = currTurnSin;

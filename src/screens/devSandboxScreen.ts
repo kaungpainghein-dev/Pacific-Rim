@@ -18,6 +18,8 @@ export class DevSandboxScreen implements IGameScreen {
   private canvas: HTMLCanvasElement;
   private camera!: ArcRotateCamera;
   private player: GipsyDanger | null = null;
+  private cameraTrauma: number = 0;
+  private readonly baseCameraTarget: Vector3 = new Vector3(0, 44, 0);
 
   // Clean listener cleanup on dispose
   private keydownHandler?: (ev: KeyboardEvent) => void;
@@ -41,6 +43,23 @@ export class DevSandboxScreen implements IGameScreen {
   public update(deltaTime: number): void {
     if (this.player) {
       this.player.update(deltaTime);
+      this.baseCameraTarget.set(
+        this.player.position.x,
+        this.player.position.y + 44,
+        this.player.position.z
+      );
+    }
+
+    if (this.cameraTrauma > 0.005) {
+      const shake = this.cameraTrauma * this.cameraTrauma;
+      this.camera.target.copyFromFloats(
+        this.baseCameraTarget.x + (Math.random() - 0.5) * shake * 1.8,
+        this.baseCameraTarget.y + (Math.random() - 0.5) * shake * 2.2,
+        this.baseCameraTarget.z + (Math.random() - 0.5) * shake * 1.8
+      );
+      this.cameraTrauma = Math.max(0, this.cameraTrauma - deltaTime * 3.5);
+    } else {
+      this.camera.target.copyFrom(this.baseCameraTarget);
     }
   }
 
@@ -114,6 +133,13 @@ export class DevSandboxScreen implements IGameScreen {
       this.camera.zoomOn(this.player.meshes, true);
       this.camera.radius = 130;
 
+      this.player.animator.onFootstepImpact = () => {
+        this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.68);
+      };
+      this.player.animator.onPunchImpact = () => {
+        this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.1);
+      };
+
       if (badge) {
         badge.textContent = "ONLINE // READY";
         badge.style.background = "rgba(34, 197, 94, 0.2)";
@@ -142,21 +168,38 @@ export class DevSandboxScreen implements IGameScreen {
   private initInputs(): void {
     const btnIdle = document.getElementById("btn-idle");
     const btnWalk = document.getElementById("btn-walk");
+    const btnTurn = document.getElementById("btn-turn");
     const btnPunch = document.getElementById("btn-punch");
 
-    const setMode = (mode: "idle" | "walk") => {
-      if (this.player) this.player.setMode(mode);
+    let devTurnDir = 1;
+    const setMode = (mode: "idle" | "walk" | "turn") => {
+      if (this.player) {
+        if (mode === "turn") {
+          if (this.player.mode === "turn") {
+            devTurnDir = -devTurnDir;
+          }
+          this.player.setMode(mode);
+          this.player.animator.setTurnDirection(devTurnDir);
+          if (btnTurn) btnTurn.textContent = devTurnDir > 0 ? "Turn Right (3)" : "Turn Left (3)";
+        } else {
+          this.player.setMode(mode);
+          if (btnTurn) btnTurn.textContent = "Turn (3)";
+        }
+      }
       btnIdle?.classList.toggle("active", mode === "idle");
       btnWalk?.classList.toggle("active", mode === "walk");
+      btnTurn?.classList.toggle("active", mode === "turn");
     };
 
     if (btnIdle) btnIdle.onclick = () => setMode("idle");
     if (btnWalk) btnWalk.onclick = () => setMode("walk");
+    if (btnTurn) btnTurn.onclick = () => setMode("turn");
     if (btnPunch) btnPunch.onclick = () => this.player?.triggerAttack();
 
     this.keydownHandler = async (ev: KeyboardEvent) => {
       if (ev.key === "1") setMode("idle");
       if (ev.key === "2") setMode("walk");
+      if (ev.key === "3") setMode("turn");
       if (ev.code === "Space") {
         ev.preventDefault();
         this.player?.triggerAttack();

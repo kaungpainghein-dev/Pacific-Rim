@@ -30,14 +30,14 @@ export class SkylineManager {
     this.lowRise = MeshBuilder.CreateBox(
       "tower_lowRise",
       {
-        width: 44,
-        height: 84,
-        depth: 44,
+        width: 34,
+        height: 58,
+        depth: 34,
         faceUV: [
-          new Vector4(0, 0, 2.0, 2.4),
-          new Vector4(0, 0, 2.0, 2.4),
-          new Vector4(0, 0, 2.0, 2.4),
-          new Vector4(0, 0, 2.0, 2.4),
+          new Vector4(0, 0, 2.0, 1.7),
+          new Vector4(0, 0, 2.0, 1.7),
+          new Vector4(0, 0, 2.0, 1.7),
+          new Vector4(0, 0, 2.0, 1.7),
           roofUV,
           roofUV,
         ],
@@ -49,14 +49,14 @@ export class SkylineManager {
     this.midRise = MeshBuilder.CreateBox(
       "tower_midRise",
       {
-        width: 48,
-        height: 140,
-        depth: 48,
+        width: 38,
+        height: 98,
+        depth: 38,
         faceUV: [
-          new Vector4(0, 0, 2.0, 4.0),
-          new Vector4(0, 0, 2.0, 4.0),
-          new Vector4(0, 0, 2.0, 4.0),
-          new Vector4(0, 0, 2.0, 4.0),
+          new Vector4(0, 0, 2.0, 2.8),
+          new Vector4(0, 0, 2.0, 2.8),
+          new Vector4(0, 0, 2.0, 2.8),
+          new Vector4(0, 0, 2.0, 2.8),
           roofUV,
           roofUV,
         ],
@@ -68,14 +68,14 @@ export class SkylineManager {
     this.highRise = MeshBuilder.CreateBox(
       "tower_highRise",
       {
-        width: 52,
-        height: 210,
-        depth: 52,
+        width: 42,
+        height: 148,
+        depth: 42,
         faceUV: [
-          new Vector4(0, 0, 2.0, 6.0),
-          new Vector4(0, 0, 2.0, 6.0),
-          new Vector4(0, 0, 2.0, 6.0),
-          new Vector4(0, 0, 2.0, 6.0),
+          new Vector4(0, 0, 2.0, 4.2),
+          new Vector4(0, 0, 2.0, 4.2),
+          new Vector4(0, 0, 2.0, 4.2),
+          new Vector4(0, 0, 2.0, 4.2),
           roofUV,
           roofUV,
         ],
@@ -117,7 +117,7 @@ export class SkylineManager {
           archetype = rnd() > 0.2 ? "high" : "mid";
         }
 
-        h = archetype === "low" ? 84 : archetype === "mid" ? 140 : 210;
+        h = archetype === "low" ? 58 : archetype === "mid" ? 98 : 148;
         const posY = SEAWALL_DECK_Y + h / 2;
         const posX = bx + (rnd() - 0.5) * 12;
         const posZ = bz + (rnd() - 0.5) * 12;
