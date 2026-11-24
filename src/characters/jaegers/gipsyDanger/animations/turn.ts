@@ -26,15 +26,15 @@ export function evaluateTurn(
   const liftLeft = Math.max(0, sinPhase);
   const liftRight = Math.max(0, -sinPhase);
 
-  // Left Leg Kinematics (Pitch & Knee)
-  const lUpLegPitch = -liftLeft * 0.22;
-  const lKneePitch = liftLeft * 0.38;
-  const lFootPitch = -liftLeft * 0.16;
+  // Left Leg Kinematics (High-Clearing Stomp Lift: ~22° Thigh, ~37° Knee)
+  const lUpLegPitch = -liftLeft * 0.38;
+  const lKneePitch = liftLeft * 0.65;
+  const lFootPitch = -liftLeft * 0.27; // Keeps boot sole level with deck
 
-  // Right Leg Kinematics (Pitch & Knee)
-  const rUpLegPitch = -liftRight * 0.22;
-  const rKneePitch = liftRight * 0.38;
-  const rFootPitch = -liftRight * 0.16;
+  // Right Leg Kinematics (High-Clearing Stomp Lift: ~22° Thigh, ~37° Knee)
+  const rUpLegPitch = -liftRight * 0.38;
+  const rKneePitch = liftRight * 0.65;
+  const rFootPitch = -liftRight * 0.27; // Keeps boot sole level with deck
 
   // Constant Frontal-Plane Abduction (1.88m stance separation)
   // Right Leg: +0.10 roll (abduct outward), -0.10 foot counter-roll
@@ -44,12 +44,16 @@ export function evaluateTurn(
   const lUpLegRoll = -0.10;
   const lFootRoll = 0.10;
 
+  // Directional Hip Yaw into Turn on Airborne Leg (~4.6°)
+  const lUpLegYaw = liftLeft * turnDir * 0.08;
+  const rUpLegYaw = liftRight * turnDir * 0.08;
+
   // Apply Leg Rotations
-  rig.rotateBoneAdditive(rig.bones.lUpLeg, lUpLegPitch, 0, lUpLegRoll);
+  rig.rotateBoneAdditive(rig.bones.lUpLeg, lUpLegPitch, lUpLegYaw, lUpLegRoll);
   rig.rotateBoneAdditive(rig.bones.lKnee, lKneePitch, 0, 0);
   rig.rotateBoneAdditive(rig.bones.lFoot, lFootPitch, 0, lFootRoll);
 
-  rig.rotateBoneAdditive(rig.bones.rUpLeg, rUpLegPitch, 0, rUpLegRoll);
+  rig.rotateBoneAdditive(rig.bones.rUpLeg, rUpLegPitch, rUpLegYaw, rUpLegRoll);
   rig.rotateBoneAdditive(rig.bones.rKnee, rKneePitch, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rFoot, rFootPitch, 0, rFootRoll);
 
