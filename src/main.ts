@@ -1,0 +1,98 @@
+import { Engine } from "@babylonjs/core/Engines/engine";
+import "@babylonjs/loaders/glTF";
+
+import type { IGameScreen, ScreenId } from "./screens/types";
+import { DevSandboxScreen } from "./screens/devSandboxScreen";
+import { GameArenaScreen } from "./screens/gameArenaScreen";
+
+class PacificRimApp {
+  private canvas: HTMLCanvasElement;
+  private engine: Engine;
+  private currentScreen: IGameScreen | null = null;
+  private isSwitching: boolean = false;
+
+  constructor() {
+    this.canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
+    this.engine = new Engine(this.canvas, true, { preserveDrawingBuffer: true, stencil: true });
+
+    this.initUI();
+    this.initHotkeys();
+
+    // Default screen from URL query param ?mode=game or ?mode=dev (defaults to dev)
+    const urlParams = new URLSearchParams(window.location.search);
+    const initialMode: ScreenId = urlParams.get("mode") === "game" ? "game" : "dev";
+    this.switchScreen(initialMode);
+
+    this.engine.runRenderLoop(() => {
+      if (this.currentScreen) {
+        const dt = this.engine.getDeltaTime() / 1000.0;
+        this.currentScreen.update(dt);
+        this.currentScreen.scene.render();
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      this.engine.resize();
+    });
+  }
+
+  public async switchScreen(screenId: ScreenId): Promise<void> {
+    if (this.isSwitching) return;
+    if (this.currentScreen?.id === screenId) return;
+
+    this.isSwitching = true;
+
+    // 1. Dispose previous active screen and free WebGL resources
+    if (this.currentScreen) {
+      this.currentScreen.dispose();
+      this.currentScreen = null;
+    }
+
+    // 2. Instantiate and initialize target screen
+    let nextScreen: IGameScreen;
+    if (screenId === "game") {
+      nextScreen = new GameArenaScreen(this.engine, this.canvas);
+    } else {
+      nextScreen = new DevSandboxScreen(this.engine, this.canvas);
+    }
+
+    await nextScreen.init();
+    this.currentScreen = nextScreen;
+    this.updateUI(screenId);
+    this.isSwitching = false;
+  }
+
+  private initUI(): void {
+    const btnDev = document.getElementById("btn-screen-dev");
+    const btnGame = document.getElementById("btn-screen-game");
+
+    btnDev?.addEventListener("click", () => this.switchScreen("dev"));
+    btnGame?.addEventListener("click", () => this.switchScreen("game"));
+  }
+
+  private updateUI(activeId: ScreenId): void {
+    const btnDev = document.getElementById("btn-screen-dev");
+    const btnGame = document.getElementById("btn-screen-game");
+
+    btnDev?.classList.toggle("active", activeId === "dev");
+    btnGame?.classList.toggle("active", activeId === "game");
+  }
+
+  private initHotkeys(): void {
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key === "F1") {
+        ev.preventDefault();
+        const nextId: ScreenId = this.currentScreen?.id === "dev" ? "game" : "dev";
+        this.switchScreen(nextId);
+      }
+    });
+  }
+}
+
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", () => {
+    new PacificRimApp();
+  });
+} else {
+  new PacificRimApp();
+}

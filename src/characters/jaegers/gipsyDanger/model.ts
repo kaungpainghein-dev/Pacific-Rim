@@ -1,0 +1,186 @@
+import { Scene } from "@babylonjs/core/scene";
+import { ImportMeshAsync } from "@babylonjs/core/Loading/sceneLoader";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { Skeleton } from "@babylonjs/core/Bones/skeleton";
+import { Scalar } from "@babylonjs/core/Maths/math.scalar";
+import type { Vector3 } from "@babylonjs/core/Maths/math";
+import { GipsyDangerRig } from "./rig";
+import { GipsyDangerAnimator } from "./animator";
+import { getGroundElevation } from "../../../world/cityGrid";
+import type { CharacterMode, ICharacter } from "../../common/types";
+
+export interface GipsyDangerLoadOptions {
+  onProgress?: (pct: number) => void;
+  assetPath?: string;
+  fileName?: string;
+}
+
+/**
+ * Gipsy Danger Jaeger Entity:
+ * Encapsulates the 3D model asset, skeleton, procedural rig, and animator.
+ */
+export class GipsyDanger implements ICharacter {
+  public readonly meshes: AbstractMesh[];
+  public readonly skeleton: Skeleton;
+  public readonly rig: GipsyDangerRig;
+  public readonly animator: GipsyDangerAnimator;
+
+  constructor(meshes: AbstractMesh[], skeleton: Skeleton) {
+    this.meshes = meshes;
+    this.skeleton = skeleton;
+
+    // 1. Mesh visibility & cleanup (hide arm blades for clean fist combat)
+    this.meshes.forEach((m) => {
+      m.alwaysSelectAsActiveMesh = true;
+      if (m.name === "Object_9" || m.name === "Object_11") {
+        m.setEnabled(false);
+      }
+    });
+
+    if (this.meshes[0].rotationQuaternion) {
+      this.meshes[0].rotation = this.meshes[0].rotationQuaternion.toEulerAngles();
+      this.meshes[0].rotationQuaternion = null;
+    }
+
+    // 2. Setup rig & procedural animator
+    this.rig = new GipsyDangerRig(this.skeleton);
+    this.animator = new GipsyDangerAnimator(this.rig);
+  }
+
+  /**
+   * Factory method to load Gipsy Danger asset directly into the scene
+   */
+  public static async load(
+    scene: Scene,
+    options?: GipsyDangerLoadOptions
+  ): Promise<GipsyDanger> {
+    const assetPath = options?.assetPath ?? "/assets/";
+    const fileName = options?.fileName ?? "gipsy_danger.glb";
+
+    const fullUrl = `${assetPath}${fileName}`;
+    const result = await ImportMeshAsync(
+      fullUrl,
+      scene,
+      {
+        onProgress: (evt) => {
+          if (evt.lengthComputable && options?.onProgress) {
+            const pct = Math.round((evt.loaded / evt.total) * 100);
+            options.onProgress(pct);
+          }
+        },
+      }
+    );
+
+    if (result.skeletons.length === 0) {
+      throw new Error(`[GipsyDanger] Failed to load skeleton from ${fileName}`);
+    }
+
+    return new GipsyDanger(result.meshes, result.skeletons[0]);
+  }
+
+  public update(deltaTime: number): void {
+    this.animator.update(deltaTime);
+  }
+
+  public triggerAttack(): void {
+    this.animator.triggerAttack();
+  }
+
+  public setGuard(guarding: boolean): void {
+    this.animator.setGuard(guarding);
+  }
+
+  public setMode(mode: CharacterMode): void {
+    this.animator.mode = mode;
+  }
+
+  public get mode(): CharacterMode {
+    return this.animator.mode;
+  }
+
+  public set mode(value: CharacterMode) {
+    this.animator.mode = value;
+  }
+
+  public get isAttacking(): boolean {
+    return this.animator.isAttacking;
+  }
+
+  public get position(): Vector3 {
+    return this.meshes[0].position;
+  }
+
+  public get rotation(): Vector3 {
+    return this.meshes[0].rotation;
+  }
+
+  /**
+   * Translates and turns Gipsy Danger:
+   * - Continuous Hold-to-Turn: if angle difference > 20° (0.35 rad), pivot march in-place at 1.45 rad/s
+   * - Aligned (<= 20°): stride forward at 16 m/s
+   * - No keys: idle
+   */
+  public move(moveDir: Vector3, deltaTime: number): void {
+    if (this.animator.isAttacking) return;
+
+    // 1. No directional input
+    if (moveDir.lengthSquared() < 0.001) {
+      if (this.animator.mode !== "idle") {
+        this.animator.mode = "idle";
+      }
+
+      const elevation = getGroundElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
+      this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
+      this.animator.stairFactor = elevation.stairFactor;
+      return;
+    }
+
+    // 2. Directional input active: evaluate shortest arc to target heading
+    const targetYaw = Math.atan2(-moveDir.x, -moveDir.z);
+    const rootYaw = this.meshes[0].rotation.y;
+    const diff = Math.atan2(Math.sin(targetYaw - rootYaw), Math.cos(targetYaw - rootYaw));
+
+    // When already walking, allow dynamic curving (up to ~70° / 1.2 rad) without halting translation.
+    // Hard pivot stomp triggers on sharp turns (> 70°) or when starting/pivoting from a stop (> 20°).
+    const isWalking = this.animator.mode === "walk";
+    const turnThreshold = isWalking ? 1.2 : 0.35;
+
+    if (Math.abs(diff) > turnThreshold) {
+      // Hold-to-Turn pivot stomp at 1.45 rad/s with zero translation
+      this.meshes[0].rotation.y += Math.sign(diff) * Math.min(1.45 * deltaTime, Math.abs(diff));
+      this.animator.setTurnDirection(Math.sign(diff));
+      if (this.animator.mode !== "turn") {
+        this.animator.mode = "turn";
+      }
+
+      const elevation = getGroundElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
+      this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
+      this.animator.stairFactor = elevation.stairFactor;
+      return;
+    }
+
+    // 3. Aligned or active curving: Walk forward and smoothly steer heading toward target
+    const steerSpeed = isWalking ? 2.5 : 8.0;
+    this.meshes[0].rotation.y += Math.sign(diff) * Math.min(Math.abs(diff), deltaTime * steerSpeed);
+    if (this.animator.mode !== "walk") {
+      this.animator.mode = "walk";
+    }
+
+    const speed = 16.0;
+    const yaw = this.meshes[0].rotation.y;
+    const forwardX = -Math.sin(yaw);
+    const forwardZ = -Math.cos(yaw);
+
+    const newX = this.meshes[0].position.x + forwardX * speed * deltaTime;
+    const newZ = this.meshes[0].position.z + forwardZ * speed * deltaTime;
+
+    const elevation = getGroundElevation(newX, newZ, this.meshes[0].position.y);
+    if (!elevation.isBlocked) {
+      this.meshes[0].position.x = newX;
+      this.meshes[0].position.z = newZ;
+    }
+
+    this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
+    this.animator.stairFactor = elevation.stairFactor;
+  }
+}

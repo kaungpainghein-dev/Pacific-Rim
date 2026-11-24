@@ -1,0 +1,192 @@
+import { Scene } from "@babylonjs/core/scene";
+import type { Engine } from "@babylonjs/core/Engines/engine";
+import { Vector3, Color3, Color4 } from "@babylonjs/core/Maths/math";
+import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
+import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+
+import { GipsyDanger } from "../characters/jaegers/gipsyDanger/model";
+import type { IGameScreen, ScreenId } from "./types";
+
+export class DevSandboxScreen implements IGameScreen {
+  public readonly id: ScreenId = "dev";
+  public readonly scene: Scene;
+
+  private engine: Engine;
+  private canvas: HTMLCanvasElement;
+  private camera!: ArcRotateCamera;
+  private player: GipsyDanger | null = null;
+
+  // Clean listener cleanup on dispose
+  private keydownHandler?: (ev: KeyboardEvent) => void;
+  private keyupHandler?: (ev: KeyboardEvent) => void;
+
+  constructor(engine: Engine, canvas: HTMLCanvasElement) {
+    this.engine = engine;
+    this.canvas = canvas;
+    this.scene = new Scene(this.engine);
+    this.scene.clearColor = new Color4(0.05, 0.07, 0.12, 1.0);
+  }
+
+  public async init(): Promise<void> {
+    this.initCamera();
+    this.initLighting();
+    this.initEnvironment();
+    await this.loadModel();
+    this.initInputs();
+  }
+
+  public update(deltaTime: number): void {
+    if (this.player) {
+      this.player.update(deltaTime);
+    }
+  }
+
+  private initCamera(): void {
+    // 360-degree orbital inspection camera framed on Gipsy Danger center (~44m)
+    this.camera = new ArcRotateCamera("camera", -Math.PI / 2, Math.PI / 2.3, 130, new Vector3(0, 44, 0), this.scene);
+    this.camera.attachControl(this.canvas, true);
+    this.camera.wheelPrecision = 15;
+    this.camera.minZ = 0.5;
+    this.camera.maxZ = 3000;
+  }
+
+  private initLighting(): void {
+    this.scene.createDefaultEnvironment({
+      createSkybox: false,
+      createGround: false,
+    });
+
+    const ambientLight = new HemisphericLight("ambient", new Vector3(0, 1, 0), this.scene);
+    ambientLight.intensity = 0.9;
+    ambientLight.diffuse = new Color3(0.7, 0.82, 0.95);
+    ambientLight.groundColor = new Color3(0.12, 0.15, 0.2);
+
+    const frontLight = new DirectionalLight("frontKey", new Vector3(0, -0.3, 1).normalize(), this.scene);
+    frontLight.position = new Vector3(0, 50, -100);
+    frontLight.intensity = 2.5;
+    frontLight.diffuse = new Color3(1.0, 0.98, 0.95);
+
+    const sunLight = new DirectionalLight("sun", new Vector3(-1, -2, -1.2).normalize(), this.scene);
+    sunLight.position = new Vector3(80, 160, 80);
+    sunLight.intensity = 2.0;
+
+    const rimLight = new DirectionalLight("rim", new Vector3(1, -0.5, 1.5).normalize(), this.scene);
+    rimLight.position = new Vector3(-80, 60, -80);
+    rimLight.intensity = 1.5;
+    rimLight.diffuse = new Color3(0.3, 0.6, 1.0);
+  }
+
+  private initEnvironment(): void {
+    // Hangar tarmac ground floor
+    const ground = MeshBuilder.CreateGround("ground", { width: 400, height: 400, subdivisions: 80 }, this.scene);
+    const groundMat = new StandardMaterial("groundMat", this.scene);
+    groundMat.diffuseColor = new Color3(0.12, 0.16, 0.22);
+    groundMat.specularColor = new Color3(0.06, 0.06, 0.08);
+    groundMat.roughness = 0.85;
+    ground.material = groundMat;
+
+    // Center circular launch silo platform
+    const platform = MeshBuilder.CreateCylinder("siloPlatform", { diameter: 100, height: 0.4, tessellation: 64 }, this.scene);
+    platform.position.y = 0.2;
+    const platformMat = new StandardMaterial("platformMat", this.scene);
+    platformMat.diffuseColor = new Color3(0.08, 0.12, 0.18);
+    platformMat.emissiveColor = new Color3(0.1, 0.35, 0.7);
+    platformMat.wireframe = true;
+    platform.material = platformMat;
+  }
+
+  private async loadModel(): Promise<void> {
+    const badge = document.getElementById("status-badge");
+    const stats = document.getElementById("model-stats");
+
+    if (badge) badge.textContent = "Loading Gipsy Danger...";
+
+    try {
+      this.player = await GipsyDanger.load(this.scene, {
+        onProgress: (pct) => {
+          if (badge) badge.textContent = `Downloading ${pct}%`;
+        },
+      });
+
+      this.camera.zoomOn(this.player.meshes, true);
+      this.camera.radius = 130;
+
+      if (badge) {
+        badge.textContent = "ONLINE // READY";
+        badge.style.background = "rgba(34, 197, 94, 0.2)";
+        badge.style.color = "#4ade80";
+      }
+      if (stats) {
+        stats.innerHTML = `
+          Height: <b>88.0m</b> | Width: <b>45.0m</b><br/>
+          Meshes: <b>${this.player.meshes.length}</b> | Bones: <b>${this.player.skeleton.bones.length}</b><br/>
+          Procedural Animation: <b style="color: #38bdf8;">Active</b>
+        `;
+      }
+    } catch (err: any) {
+      console.error("[DevSandbox] Model load error:", err);
+      if (badge) {
+        badge.textContent = "LOAD ERROR";
+        badge.style.background = "rgba(239, 68, 68, 0.2)";
+        badge.style.color = "#f87171";
+      }
+      if (stats) {
+        stats.innerHTML = `<span style="color: #f87171; font-weight: bold;">Error: ${err?.message || JSON.stringify(err)}</span>`;
+      }
+    }
+  }
+
+  private initInputs(): void {
+    const btnIdle = document.getElementById("btn-idle");
+    const btnWalk = document.getElementById("btn-walk");
+    const btnPunch = document.getElementById("btn-punch");
+
+    const setMode = (mode: "idle" | "walk") => {
+      if (this.player) this.player.setMode(mode);
+      btnIdle?.classList.toggle("active", mode === "idle");
+      btnWalk?.classList.toggle("active", mode === "walk");
+    };
+
+    if (btnIdle) btnIdle.onclick = () => setMode("idle");
+    if (btnWalk) btnWalk.onclick = () => setMode("walk");
+    if (btnPunch) btnPunch.onclick = () => this.player?.triggerAttack();
+
+    this.keydownHandler = async (ev: KeyboardEvent) => {
+      if (ev.key === "1") setMode("idle");
+      if (ev.key === "2") setMode("walk");
+      if (ev.code === "Space") {
+        ev.preventDefault();
+        this.player?.triggerAttack();
+      }
+      if (ev.key.toLowerCase() === "g") {
+        this.player?.setGuard(true);
+      }
+      if (ev.key.toLowerCase() === "i") {
+        if (this.scene.debugLayer.isVisible()) {
+          this.scene.debugLayer.hide();
+        } else {
+          await import("@babylonjs/inspector");
+          this.scene.debugLayer.show({ embedMode: true });
+        }
+      }
+    };
+
+    this.keyupHandler = (ev: KeyboardEvent) => {
+      if (ev.key.toLowerCase() === "g") {
+        this.player?.setGuard(false);
+      }
+    };
+
+    window.addEventListener("keydown", this.keydownHandler);
+    window.addEventListener("keyup", this.keyupHandler);
+  }
+
+  public dispose(): void {
+    if (this.keydownHandler) window.removeEventListener("keydown", this.keydownHandler);
+    if (this.keyupHandler) window.removeEventListener("keyup", this.keyupHandler);
+    this.scene.dispose();
+  }
+}
