@@ -14,6 +14,8 @@ export function evaluateIdle(rig: GipsyDangerRig, t: number): void {
   rig.rotateBoneAdditive(rig.bones.head, breath * 0.01, microShift * 0.03, 0);
 
   // Arms relaxed resting posture with breathing sway
+  rig.rotateBoneAdditive(rig.bones.lCollar, 0, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.rCollar, 0, 0, 0);
   rig.rotateBoneAdditive(rig.bones.lArm, breath * 0.03, 0, -0.05);
   rig.rotateBoneAdditive(rig.bones.rArm, breath * 0.03, 0, 0.05);
   rig.rotateBoneAdditive(rig.bones.lForeArm, -0.15 + breath * 0.02, 0, 0);
@@ -21,6 +23,7 @@ export function evaluateIdle(rig: GipsyDangerRig, t: number): void {
 
   // Legs solid stance
   rig.setPelvisYOffset(0);
+  rig.rotateBoneAdditive(rig.bones.pelvis, 0, 0, 0);
   rig.rotateBoneAdditive(rig.bones.lUpLeg, 0, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rUpLeg, 0, 0, 0);
   rig.rotateBoneAdditive(rig.bones.lKnee, 0, 0, 0);

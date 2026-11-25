@@ -6,6 +6,7 @@ import { Scalar } from "@babylonjs/core/Maths/math.scalar";
 import type { Vector3 } from "@babylonjs/core/Maths/math";
 import { GipsyDangerRig } from "./rig";
 import { GipsyDangerAnimator } from "./animator";
+import { getTurnRootFactor } from "./animations/turn";
 import { GIPSY_WEAPON_MESH_IDS } from "./modelMetaData";
 import { getGroundElevation } from "../../../world/cityGrid";
 import type { CharacterMode, ICharacter } from "../../common/types";
@@ -149,11 +150,12 @@ export class GipsyDanger implements ICharacter {
     if (Math.abs(diff) > turnThreshold) {
       // 180° reversal bias: if nearly opposite (~PI), consistently turn Clockwise (+1) so right leg lifts first
       const dirSign = Math.abs(diff) > Math.PI - 0.05 ? 1 : Math.sign(diff);
-      this.meshes[0].rotation.y += dirSign * Math.min(0.80 * deltaTime, Math.abs(diff));
       this.animator.setTurnDirection(dirSign);
       if (this.animator.mode !== "turn") {
         this.animator.mode = "turn";
       }
+      const rootTurnRate = 1.20 * getTurnRootFactor(this.animator.turnTime);
+      this.meshes[0].rotation.y += dirSign * Math.min(rootTurnRate * deltaTime, Math.abs(diff));
 
       const elevation = getGroundElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
       this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);

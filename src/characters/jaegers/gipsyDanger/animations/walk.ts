@@ -4,40 +4,43 @@ import type { GipsyDangerRig } from "../rig";
  * Calculates joint angles for a single leg during a colossal bipedal walk cycle.
  * @param p Normalized phase for this leg in radians [0, 2*PI)
  * @param stairFactor Slope climbing factor (0 = flat seabed/deck, 1 = stair terraces)
+ * @param ampScale Smooth ramp-in multiplier [0..1] when accelerating from a stop
  */
-function evaluateLeg(p: number, stairFactor: number) {
+function evaluateLeg(p: number, stairFactor: number, ampScale: number) {
   // Wrap phase into [0, 2*PI)
   const angle = ((p % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 
   // Hip pitch: negative reaches forward, positive drives backward
-  const hipAmp = 0.24 + stairFactor * 0.10;
-  const hipPitch = -Math.cos(angle) * hipAmp;
+  const hipAmp = (0.24 + stairFactor * 0.10) * ampScale;
+  let hipPitch = -Math.cos(angle) * hipAmp;
 
-  let kneePitch = 0.08; // Base hydraulic shock flex
+  const kneeBase = 0.08 * ampScale;
+  let kneePitch = kneeBase;
   let footPitch = 0.0;
 
   if (angle <= Math.PI) {
     // ── STANCE PHASE (0 to PI): Foot planted on seabed/deck, carrying 7,000 tons ──
-    // Knee compresses slightly under colossal load
-    kneePitch = 0.08 + Math.sin(angle) * 0.06;
-    // Ankle counter-rotates to keep sole flat and flush against ground
-    footPitch = -(hipPitch + kneePitch) * 0.85;
+    kneePitch = kneeBase + Math.sin(angle) * 0.06 * ampScale;
+    footPitch = -(hipPitch + kneePitch) * 0.90;
 
-    // Push-off toe flick as leg reaches rear extension
-    if (angle > Math.PI * 0.72) {
-      const pushFrac = (angle - Math.PI * 0.72) / (Math.PI * 0.28);
-      footPitch -= Math.sin(pushFrac * Math.PI) * 0.12;
+    // Smooth push-off heel lift (126° -> 180°): +footPitch lifts heel UP while toes stay planted
+    if (angle > Math.PI * 0.70) {
+      const pushT = (angle - Math.PI * 0.70) / (Math.PI * 0.30);
+      const pushEase = pushT * pushT * (3 - 2 * pushT);
+      footPitch += pushEase * 0.14 * ampScale;
     }
   } else {
     // ── SWING PHASE (PI to 2*PI): Foot lifts off and drives forward ──
     const swingFrac = (angle - Math.PI) / Math.PI; // 0 to 1
     const swingLift = Math.sin(swingFrac * Math.PI);
 
-    // Knee flexes to lift colossal foot over water and concrete stair risers
-    kneePitch = 0.08 + swingLift * (0.42 + stairFactor * 0.35);
+    // Extra mid-swing thigh lift + deeper knee bend so hanging toes clear the deck
+    hipPitch -= swingLift * (0.20 + stairFactor * 0.06) * ampScale;
+    kneePitch = kneeBase + swingLift * (0.54 + stairFactor * 0.35) * ampScale;
 
-    // Ankle dorsiflexes (toes up) to prevent toe drag through seawater
-    footPitch = swingLift * 0.16;
+    // Carry push-off toe hang smoothly through mid-swing, leveling cleanly before heel-strike
+    const toeHang = 0.14 * 0.5 * (1 + Math.cos(swingFrac * Math.PI)) * ampScale;
+    footPitch = -(hipPitch + kneePitch) * 0.90 + toeHang;
   }
 
   return { hipPitch, kneePitch, footPitch };
@@ -53,7 +56,8 @@ export function evaluateWalk(
   t: number,
   lastStepPhase: number,
   onFootstepImpact?: (foot: "left" | "right") => void,
-  stairFactor: number = 0
+  stairFactor: number = 0,
+  ampScale: number = 1
 ): number {
   // 1. Cadence: ~1.65 rad/s (~1.9s per step) reflecting 7,080 metric tons of inertia
   const walkSpeed = 1.65 - stairFactor * 0.30;
@@ -64,18 +68,18 @@ export function evaluateWalk(
   const rightLegPhase = phase + Math.PI * 0.5;
 
   // 2. Pelvis Weight Shift (Hydraulic compression & lateral balance, ZERO rocking horse pitch)
-  // Dip hips down by up to 12cm during foot plant weight transfer
-  const pelvisDip = -Math.pow(Math.sin(phase), 2) * 0.12;
+  // Dip hips down by up to 7cm during foot plant weight transfer so swing boots keep deck clearance
+  const pelvisDip = -Math.pow(Math.sin(phase), 2) * 0.07 * ampScale;
   rig.setPelvisYOffset(pelvisDip);
 
   // Lateral roll and yaw shift center of mass over the planted leg
-  const pelvisRoll = Math.sin(phase) * 0.035;
-  const pelvisYaw = -Math.cos(phase) * 0.035;
+  const pelvisRoll = Math.sin(phase) * 0.035 * ampScale;
+  const pelvisYaw = -Math.cos(phase) * 0.035 * ampScale;
   rig.rotateBoneAdditive(rig.bones.pelvis, 0, pelvisYaw, pelvisRoll);
 
   // 3. Torso Forward Momentum & Spine Counter-Torque
   // Constant forward power lean driving through water/air
-  const forwardLean = -0.06 - stairFactor * 0.08;
+  const forwardLean = (-0.06 - stairFactor * 0.08) * ampScale;
   rig.rotateBoneAdditive(rig.bones.spine1, forwardLean, 0, 0);
 
   // Chest counter-twists against pelvis to keep cockpit Conn-Pod tracking straight
@@ -83,8 +87,8 @@ export function evaluateWalk(
   rig.rotateBoneAdditive(rig.bones.head, -forwardLean * 0.4, 0, 0);
 
   // 4. Leg Kinematics (Plant & Swing)
-  const left = evaluateLeg(leftLegPhase, stairFactor);
-  const right = evaluateLeg(rightLegPhase, stairFactor);
+  const left = evaluateLeg(leftLegPhase, stairFactor, ampScale);
+  const right = evaluateLeg(rightLegPhase, stairFactor, ampScale);
 
   rig.rotateBoneAdditive(rig.bones.lUpLeg, left.hipPitch, 0, 0);
   rig.rotateBoneAdditive(rig.bones.lKnee, left.kneePitch, 0, 0);
@@ -96,17 +100,18 @@ export function evaluateWalk(
 
   // 5. Coordinated Arm Swings with Elbow Pumping
   // Arms counterbalance legs
-  const armAmp = 0.26;
+  const armAmp = 0.26 * ampScale;
   const lArmPitch = Math.cos(phase) * armAmp;
   const rArmPitch = -Math.cos(phase) * armAmp;
 
   // Elbows flex on forward pump and open slightly on backswing
-  const lForeArm = -0.22 - Math.max(0, lArmPitch) * 0.35;
-  const rForeArm = -0.22 - Math.max(0, rArmPitch) * 0.35;
+  const lForeArm = -0.22 * ampScale - Math.max(0, lArmPitch) * 0.35;
+  const rForeArm = -0.22 * ampScale - Math.max(0, rArmPitch) * 0.35;
 
-  // Broad Mark-3 shoulders flare outward slightly to clear the hips
-  rig.rotateBoneAdditive(rig.bones.lArm, lArmPitch, 0, -0.08);
-  rig.rotateBoneAdditive(rig.bones.rArm, rArmPitch, 0, 0.08);
+  // Broad Mark-3 shoulders flare outward slightly from idle (-0.05 -> -0.08) to clear the hips
+  const shoulderFlare = 0.05 + 0.03 * ampScale;
+  rig.rotateBoneAdditive(rig.bones.lArm, lArmPitch, 0, -shoulderFlare);
+  rig.rotateBoneAdditive(rig.bones.rArm, rArmPitch, 0, shoulderFlare);
   rig.rotateBoneAdditive(rig.bones.lForeArm, lForeArm, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rForeArm, rForeArm, 0, 0);
 

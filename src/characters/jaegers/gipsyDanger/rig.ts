@@ -54,6 +54,9 @@ export class GipsyDangerRig {
   
   // Cache rest-pose local rotations so procedural math is purely additive
   private restRotations: Map<Bone, Quaternion> = new Map();
+  private snapshotRotations: Map<Bone, Quaternion> = new Map();
+  private snapshotPelvisY: number = 0;
+  private blendTempQuat: Quaternion = new Quaternion();
 
   constructor(skeleton: Skeleton) {
     this.skeleton = skeleton;
@@ -169,6 +172,52 @@ export class GipsyDangerRig {
     const node = this.getNode(this.bones.pelvis);
     if (node) {
       node.position.y = this.pelvisRestPos.y + deltaY;
+    }
+  }
+
+  /**
+   * Captures current bone rotations & pelvis height so state transitions can slerp smoothly.
+   */
+  public capturePoseSnapshot(): void {
+    for (const bone of this.restRotations.keys()) {
+      if (bone === this.bones.turbine) continue;
+      const node = this.getNode(bone);
+      const curr = node ? node.rotationQuaternion : bone.getRotationQuaternion();
+      if (!curr) continue;
+      const existing = this.snapshotRotations.get(bone);
+      if (existing) {
+        existing.copyFrom(curr);
+      } else {
+        this.snapshotRotations.set(bone, curr.clone());
+      }
+    }
+    if (this.bones.pelvis && this.pelvisRestPos) {
+      const pelvisNode = this.getNode(this.bones.pelvis);
+      this.snapshotPelvisY = pelvisNode ? pelvisNode.position.y : this.pelvisRestPos.y;
+    }
+  }
+
+  /**
+   * Blends current evaluated bone poses from the captured snapshot (alpha 0 -> 1).
+   */
+  public blendFromSnapshot(alpha: number): void {
+    const t = Math.max(0, Math.min(1, alpha));
+    for (const [bone, snapQuat] of this.snapshotRotations.entries()) {
+      const node = this.getNode(bone);
+      const targetQuat = node ? node.rotationQuaternion : bone.getRotationQuaternion();
+      if (!targetQuat) continue;
+      Quaternion.SlerpToRef(snapQuat, targetQuat, t, this.blendTempQuat);
+      if (node) {
+        node.rotationQuaternion?.copyFrom(this.blendTempQuat);
+      } else {
+        bone.setRotationQuaternion(this.blendTempQuat);
+      }
+    }
+    if (this.bones.pelvis && this.pelvisRestPos) {
+      const pelvisNode = this.getNode(this.bones.pelvis);
+      if (pelvisNode) {
+        pelvisNode.position.y = this.snapshotPelvisY + (pelvisNode.position.y - this.snapshotPelvisY) * t;
+      }
     }
   }
 

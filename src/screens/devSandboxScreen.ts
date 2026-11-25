@@ -86,7 +86,7 @@ export class DevSandboxScreen implements IGameScreen {
     const frontLight = new DirectionalLight("frontKey", new Vector3(0, -0.3, 1).normalize(), this.scene);
     frontLight.position = new Vector3(0, 50, -100);
     frontLight.intensity = 2.5;
-    frontLight.diffuse = new Color3(1.0, 0.98, 0.95);
+    frontLight.diffuse = new Color3(1.0, 1.0, 1.0);
 
     const sunLight = new DirectionalLight("sun", new Vector3(-1, -2, -1.2).normalize(), this.scene);
     sunLight.position = new Vector3(80, 160, 80);

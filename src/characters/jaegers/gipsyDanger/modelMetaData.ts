@@ -161,4 +161,6 @@ export const GIPSY_WEAPON_MESH_IDS = [
   "Object_7",  // Gipsy-L-Sword_Material.001_0 (Left Hand Chain Sword)
   "Object_9",  // Gipsy-R-Sword_Material.001_0 (Right Hand Chain Sword)
   "Object_11", // Gipsy-R-Plasmacaster_Material.001_0 (Right Arm Plasma Caster)
+  "Object_17", // Gipsy-L-ElbowSword_Material.001_0 (Left Elbow Chain Sword, mis-rigged to shoulder)
+  "Object_21", // Gipsy-R-ElbowSword_Material.001_0 (Right Elbow Chain Sword)
 ] as const;

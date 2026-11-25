@@ -133,11 +133,11 @@ export class GameArenaScreen implements IGameScreen {
     moonLight.intensity = 2.8;
     moonLight.diffuse = new Color3(0.65, 0.85, 1.0);
 
-    // City street level orange/amber emergency beacon fill
-    const streetGlow = new DirectionalLight("streetGlow", new Vector3(0.4, 0.2, -0.6).normalize(), this.scene);
-    streetGlow.position = new Vector3(-100, 20, 100);
-    streetGlow.intensity = 1.2;
-    streetGlow.diffuse = new Color3(1.0, 0.55, 0.2);
+    // City harbor rim fill (cool atmospheric blue, zero yellow glare)
+    const harborFill = new DirectionalLight("harborFill", new Vector3(0.4, 0.2, -0.6).normalize(), this.scene);
+    harborFill.position = new Vector3(-100, 20, 100);
+    harborFill.intensity = 0.8;
+    harborFill.diffuse = new Color3(0.25, 0.45, 0.70);
   }
 
   private async loadPlayer(): Promise<void> {
