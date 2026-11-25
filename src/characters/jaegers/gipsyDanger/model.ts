@@ -3,11 +3,13 @@ import { ImportMeshAsync } from "@babylonjs/core/Loading/sceneLoader";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Skeleton } from "@babylonjs/core/Bones/skeleton";
 import { Scalar } from "@babylonjs/core/Maths/math.scalar";
-import type { Vector3 } from "@babylonjs/core/Maths/math";
+import { Color3, Vector3 } from "@babylonjs/core/Maths/math";
+import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { GipsyDangerRig } from "./rig";
 import { GipsyDangerAnimator } from "./animator";
 import { getTurnRootFactor } from "./animations/turn";
 import { GIPSY_WEAPON_MESH_IDS } from "./modelMetaData";
+import { PlasmaVfx } from "./vfx/plasmaVfx";
 import { getGroundElevation } from "../../../world/cityGrid";
 import type { CharacterMode, ICharacter } from "../../common/types";
 
@@ -26,6 +28,12 @@ export class GipsyDanger implements ICharacter {
   public readonly skeleton: Skeleton;
   public readonly rig: GipsyDangerRig;
   public readonly animator: GipsyDangerAnimator;
+  public readonly plasmaVfx: PlasmaVfx;
+  public onPlasmaBeamFire?: (muzzlePos: Vector3, aimDir: Vector3) => void;
+  private plasmaCasterMesh: AbstractMesh | null = null;
+  private plasmaCasterMat: PBRMaterial | null = null;
+  private handLightMesh: AbstractMesh | null = null;
+  private handLightMat: PBRMaterial | null = null;
 
   constructor(meshes: AbstractMesh[], skeleton: Skeleton) {
     this.meshes = meshes;
@@ -34,6 +42,22 @@ export class GipsyDanger implements ICharacter {
     // 1. Mesh visibility & cleanup (hide arm blades & weapons for clean fist combat)
     this.meshes.forEach((m) => {
       m.alwaysSelectAsActiveMesh = true;
+      if (m.name === "Object_11") {
+        this.plasmaCasterMesh = m;
+        if (m.material) {
+          // Clone shared GLB material so Plasma Cannon charge glow stays isolated to Object_11
+          const cloned = m.material.clone("gipsyPlasmaCasterMat") as PBRMaterial | null;
+          if (cloned) {
+            m.material = cloned;
+            this.plasmaCasterMat = cloned;
+          }
+        }
+      }
+      if (m.name === "Object_203") {
+        this.handLightMesh = m;
+        const cloned = m.material?.clone("gipsyHandLightMat") as PBRMaterial | null;
+        if (cloned) { m.material = cloned; this.handLightMat = cloned; }
+      }
       if ((GIPSY_WEAPON_MESH_IDS as readonly string[]).includes(m.name)) {
         m.setEnabled(false);
       }
@@ -44,9 +68,19 @@ export class GipsyDanger implements ICharacter {
       this.meshes[0].rotationQuaternion = null;
     }
 
-    // 2. Setup rig & procedural animator
+    // 2. Setup rig, procedural animator & Phase 2 Plasma VFX
     this.rig = new GipsyDangerRig(this.skeleton);
     this.animator = new GipsyDangerAnimator(this.rig);
+    this.plasmaVfx = new PlasmaVfx(this.meshes[0].getScene(), this.rig);
+
+    const tmpMuzzlePos = new Vector3();
+    const tmpAimDir = new Vector3();
+    this.animator.onPlasmaFire = () => {
+      this.plasmaVfx.triggerBeam();
+      if (this.onPlasmaBeamFire && this.plasmaVfx.getMuzzleWorldRay(tmpMuzzlePos, tmpAimDir)) {
+        this.onPlasmaBeamFire(tmpMuzzlePos.clone(), tmpAimDir.clone());
+      }
+    };
   }
 
   /**
@@ -82,6 +116,30 @@ export class GipsyDanger implements ICharacter {
 
   public update(deltaTime: number): void {
     this.animator.update(deltaTime);
+    if (this.plasmaCasterMesh) {
+      const visible = this.animator.plasmaWeight > 0.05;
+      this.plasmaCasterMesh.setEnabled(visible);
+      if (this.plasmaCasterMat) {
+        const charge = this.animator.plasmaChargeLevel;
+        if ("emissiveColor" in this.plasmaCasterMat && this.plasmaCasterMat.emissiveColor) {
+          this.plasmaCasterMat.emissiveColor = new Color3(
+            0.0,
+            0.28 + charge * 0.16,
+            1.0
+          );
+          this.plasmaCasterMat.emissiveIntensity = 2.6 + charge * 3.8;
+        }
+      }
+    }
+    this.plasmaVfx.update(deltaTime, this.animator.plasmaWeight, this.animator.plasmaChargeLevel);
+
+    if (this.handLightMat) {
+      const charge = this.animator.plasmaChargeLevel;
+      const visible = this.animator.plasmaWeight > 0.05;
+      if (this.handLightMesh) this.handLightMesh.setEnabled(visible || this.handLightMesh.isEnabled());
+      (this.handLightMat as PBRMaterial).emissiveColor = new Color3(0.0, 0.08 + charge * 0.06, 1.0);
+      (this.handLightMat as PBRMaterial).emissiveIntensity = visible ? 1.8 + charge * 2.2 : 0;
+    }
   }
 
   public triggerAttack(): void {
@@ -94,6 +152,14 @@ export class GipsyDanger implements ICharacter {
 
   public triggerDodge(dir: -1 | 1): void {
     this.animator.triggerDodge(dir);
+  }
+
+  public togglePlasmaMode(): boolean {
+    return this.animator.togglePlasmaMode();
+  }
+
+  public get isPlasmaMode(): boolean {
+    return this.animator.isPlasmaMode;
   }
 
   public setMode(mode: CharacterMode): void {

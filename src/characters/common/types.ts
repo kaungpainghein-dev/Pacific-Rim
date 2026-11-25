@@ -4,18 +4,22 @@ export type CharacterMode = "idle" | "walk" | "punch" | "guard" | "turn" | "dodg
 
 export interface ICharacterAnimator {
   mode: CharacterMode;
+  isPlasmaMode?: boolean;
   update(deltaTime: number): void;
   triggerAttack(): void;
   setGuard?(guarding: boolean): void;
   triggerDodge?(dir: -1 | 1): void;
+  togglePlasmaMode?(): boolean;
 }
 
 export interface ICharacter {
   readonly meshes: AbstractMesh[];
   mode: CharacterMode;
+  isPlasmaMode?: boolean;
   update(deltaTime: number): void;
   triggerAttack(): void;
   setGuard?(guarding: boolean): void;
   triggerDodge?(dir: -1 | 1): void;
+  togglePlasmaMode?(): boolean;
   setMode?(mode: CharacterMode): void;
 }

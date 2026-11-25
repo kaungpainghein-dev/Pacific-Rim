@@ -4,6 +4,7 @@ import { Vector3, Color3, Color4 } from "@babylonjs/core/Maths/math";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 
@@ -97,6 +98,13 @@ export class DevSandboxScreen implements IGameScreen {
     rimLight.position = new Vector3(-80, 60, -80);
     rimLight.intensity = 1.5;
     rimLight.diffuse = new Color3(0.3, 0.6, 1.0);
+
+    // Optical HDR bloom for Plasma Cannon core, concentric rings, and beam
+    const glow = new GlowLayer("plasmaGlow", this.scene, {
+      mainTextureFixedSize: 512,
+      blurKernelSize: 64,
+    });
+    glow.intensity = 1.45;
   }
 
   private initEnvironment(): void {
@@ -139,6 +147,9 @@ export class DevSandboxScreen implements IGameScreen {
       };
       this.player.animator.onPunchImpact = () => {
         this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.1);
+      };
+      this.player.onPlasmaBeamFire = () => {
+        this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.35);
       };
 
       if (badge) {
@@ -211,6 +222,9 @@ export class DevSandboxScreen implements IGameScreen {
         this.player?.triggerAttack();
       }
       if (!ev.repeat) {
+        if (code === "keye" || key === "e") {
+          this.player?.togglePlasmaMode();
+        }
         const fHeld = this.keysDown.has("keyf") || this.keysDown.has("f");
         const aHeld = this.keysDown.has("keya") || this.keysDown.has("a");
         const dHeld = this.keysDown.has("keyd") || this.keysDown.has("d");

@@ -7,6 +7,12 @@ import { evaluatePunch } from "./animations/punch";
 import { evaluateGuard } from "./animations/guard";
 import { DODGE_DURATION, evaluateDodge, getDodgeLateralSpeed } from "./animations/dodge";
 import { evaluateTurn, TURN_CADENCE, TURN_LEAD_IN } from "./animations/turn";
+import {
+  evaluatePlasmaShot,
+  evaluatePlasmaTransform,
+  PLASMA_SHOT_DURATION,
+  PLASMA_TRANSFORM_DURATION,
+} from "./animations/plasma";
 
 export class GipsyDangerAnimator implements ICharacterAnimator {
   private rig: GipsyDangerRig;
@@ -49,7 +55,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   private punchImpactTriggered: boolean = false;
 
   public get isAttacking(): boolean {
-    return this.isPunching;
+    return this.isPunching || this.isFiringPlasma;
   }
 
   // Continuous Hold-to-Turn pivot march state
@@ -67,6 +73,18 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   private dodgeStompFired: boolean = false;
   public dodgeDir: -1 | 1 = 1;
 
+  // Combat Mode switch: false = Fist Mode, true = Plasma Cannon Mode
+  private _isPlasmaMode: boolean = false;
+  public plasmaWeight: number = 0;
+  public plasmaChargeLevel: number = 0;
+  private isFiringPlasma: boolean = false;
+  private plasmaShotProgress: number = 0;
+  private plasmaFireTriggered: boolean = false;
+
+  public get isPlasmaMode(): boolean {
+    return this._isPlasmaMode;
+  }
+
   public get isDodging(): boolean {
     return this.isDodgingState;
   }
@@ -82,6 +100,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   // Impact callbacks for camera and world VFX
   public onFootstepImpact?: (foot: "left" | "right") => void;
   public onPunchImpact?: () => void;
+  public onPlasmaFire?: () => void;
   private lastFootStepPhase: number = 0;
   private walkTime: number = 0;
   private walkRampTime: number = 0;
@@ -105,6 +124,26 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   }
 
   public triggerAttack(): void {
+    if (this._isPlasmaMode) {
+      if (
+        !this.isFiringPlasma &&
+        !this.isPunching &&
+        this.plasmaWeight >= 0.75 &&
+        (!this.isDodgingState || this.dodgeProgress >= 0.80)
+      ) {
+        const fromGuard = this.isGuarding && !this.isDodgingState;
+        this.beginTransition(fromGuard ? 0.18 : this.isDodgingState ? 0.25 : 0.20);
+        this.isDodgingState = false;
+        this.dodgeProgress = 0;
+        this.isFiringPlasma = true;
+        this.plasmaShotProgress = 0;
+        this.plasmaFireTriggered = false;
+        this.turnTime = 0;
+        this.prevTurnSin = 0;
+      }
+      return;
+    }
+
     // Allow counter-punch cancel during the final dodge recovery settle (>= 0.80)
     if (!this.isPunching && (!this.isDodgingState || this.dodgeProgress >= 0.80)) {
       const fromGuard = this.isGuarding && !this.isDodgingState;
@@ -120,8 +159,17 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     }
   }
 
+  public togglePlasmaMode(): boolean {
+    if (this.isPunching || this.isFiringPlasma || this.isDodgingState) return this._isPlasmaMode;
+    this._isPlasmaMode = !this._isPlasmaMode;
+    if (this.isGuarding) {
+      this.beginTransition(0.40);
+    }
+    return this._isPlasmaMode;
+  }
+
   public triggerDodge(dir: -1 | 1): void {
-    if (!this.isPunching && !this.isDodgingState) {
+    if (!this.isPunching && !this.isFiringPlasma && !this.isDodgingState) {
       this.beginTransition(0.10);
       this.isDodgingState = true;
       this.dodgeProgress = 0;
@@ -148,6 +196,15 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     this.turbineRotation = (this.turbineRotation + deltaTime * 12.0) % (Math.PI * 2);
     this.rig.rotateBoneAdditive(this.rig.bones.turbine, 0, this.turbineRotation, 0);
 
+    // 1b. Plasma Cannon mechanical transform weight (0 = Fist Mode, 1 = Cannon Deployed)
+    const plasmaTarget = this._isPlasmaMode ? 1 : 0;
+    if (this.plasmaWeight !== plasmaTarget) {
+      const step = deltaTime / PLASMA_TRANSFORM_DURATION;
+      this.plasmaWeight = this.plasmaWeight < plasmaTarget
+        ? Math.min(1, this.plasmaWeight + step)
+        : Math.max(0, this.plasmaWeight - step);
+    }
+
     // 2. Active action progress (Attack & Dodge)
     if (this.isPunching) {
       this.punchProgress += deltaTime * 0.40;
@@ -156,6 +213,15 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         this.punchProgress = 0;
         this.isPunching = false;
         this.rig.clenchBothFists(0);
+      }
+    }
+
+    if (this.isFiringPlasma) {
+      this.plasmaShotProgress += deltaTime / PLASMA_SHOT_DURATION;
+      if (this.plasmaShotProgress >= 1) {
+        this.beginTransition(this.isGuarding ? 0.25 : 0.22);
+        this.plasmaShotProgress = 0;
+        this.isFiringPlasma = false;
       }
     }
 
@@ -168,7 +234,8 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
       }
     }
 
-    // 3. Evaluate base pose based on priority: Attack > Dodge > Armored Forearm Block > Locomotion
+    // 3. Evaluate base pose based on priority: Attack / Plasma Shot > Dodge > Block > Locomotion
+    let shotChargeLevel = 0;
     if (this.isPunching) {
       evaluateIdle(this.rig, this.time);
       this.punchImpactTriggered = evaluatePunch(
@@ -178,6 +245,17 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         this.onPunchImpact,
         this.onFootstepImpact
       );
+    } else if (this.isFiringPlasma) {
+      evaluateIdle(this.rig, this.time);
+      const shotResult = evaluatePlasmaShot(
+        this.rig,
+        this.plasmaShotProgress,
+        this.isGuarding,
+        this.plasmaFireTriggered,
+        this.onPlasmaFire
+      );
+      this.plasmaFireTriggered = shotResult.fireTriggered;
+      shotChargeLevel = shotResult.chargeLevel;
     } else if (this.isDodgingState) {
       this.dodgeStompFired = evaluateDodge(
         this.rig,
@@ -187,7 +265,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         this.onFootstepImpact
       );
     } else if (this.isGuarding) {
-      evaluateGuard(this.rig);
+      evaluateGuard(this.rig, this._isPlasmaMode);
     } else {
       this.rig.clenchBothFists(0);
       switch (this._mode) {
@@ -228,6 +306,15 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
           break;
       }
     }
+
+    // 3b. Apply Plasma Cannon mechanical plate split, barrel extension, & ready hold over active base pose
+    const smoothPlasma = this.plasmaWeight * this.plasmaWeight * (3 - 2 * this.plasmaWeight);
+    const canHoldCannonArm = !this.isGuarding && !this.isPunching && !this.isFiringPlasma && !this.isDodgingState;
+    const armWeight = canHoldCannonArm
+      ? (this._mode === "walk" ? smoothPlasma * 0.85 : smoothPlasma)
+      : 0;
+    evaluatePlasmaTransform(this.rig, smoothPlasma, armWeight);
+    this.plasmaChargeLevel = this.isFiringPlasma ? shotChargeLevel : smoothPlasma * 0.18;
 
     // 4. Smooth pose cross-fade across mode changes (walk <-> idle <-> turn <-> guard <-> punch)
     if (this.transitionTime < this.transitionDuration) {

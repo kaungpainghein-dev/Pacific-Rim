@@ -129,8 +129,8 @@ export function evaluateDodge(
   const trailArmPitch = -0.22 * slipCurve;
   const trailForePitch = -0.68 * slipCurve - 0.15;
 
-  rig.rotateBoneAdditive(rig.bones.lCollar, 0, 0, -0.04 * slipCurve);
-  rig.rotateBoneAdditive(rig.bones.rCollar, 0, 0, 0.04 * slipCurve);
+  rig.rotateBoneAdditive(rig.bones.lCollar, 0, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.rCollar, 0, 0, 0);
 
   rig.rotateBoneAdditive(
     rig.bones.lArm,

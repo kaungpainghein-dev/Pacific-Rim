@@ -4,8 +4,10 @@ import type { GipsyDangerRig } from "../rig";
  * Full-Body Armored Forearm Block (Phase 1):
  * Wide planted stance with lowered center of gravity, hunched shoulders,
  * tucked Conn-Pod, clenched fists, and flared steel forearm shield wall.
+ * In Plasma Mode, protects the cannon by blocking with the left forearm only
+ * while aiming the right Plasmacaster forward toward the enemy.
  */
-export function evaluateGuard(rig: GipsyDangerRig): void {
+export function evaluateGuard(rig: GipsyDangerRig, isPlasmaMode: boolean = false): void {
   // 1. Wide Planted Stance & Lowered Center of Gravity
   rig.setPelvisYOffset(-0.20);
   rig.rotateBoneAdditive(rig.bones.pelvis, 0, -0.22, 0); // Angle hips slightly sideways
@@ -24,19 +26,26 @@ export function evaluateGuard(rig: GipsyDangerRig): void {
   rig.rotateBoneAdditive(rig.bones.spine1, -0.08, -0.08, 0);
   rig.rotateBoneAdditive(rig.bones.spine2, -0.06, -0.10, 0);
   rig.rotateBoneAdditive(rig.bones.spine3, 0, -0.06, 0);
-  rig.rotateBoneAdditive(rig.bones.head, 0.10, 0, 0); // Tuck chin behind forearms/shoulders
+  // Head_08 counter-rolls +0.43 to cancel pelvis/spine twist and keep Conn-Pod locked straight ahead
+  rig.rotateBoneAdditive(rig.bones.head, 0.08, 0, 0.43);
 
-  // Raise shoulder collars around neck
-  rig.rotateBoneAdditive(rig.bones.lCollar, -0.12, 0, -0.14);
-  rig.rotateBoneAdditive(rig.bones.rCollar, -0.12, 0, 0.14);
+  // Keep rigid neck-column cowling frames (L/R Collar) bolted flush to chest
+  rig.rotateBoneAdditive(rig.bones.lCollar, 0, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.rCollar, 0, 0, 0);
 
   // 3. Flared Armored Forearm Gauntlet Shield (outward roll keeps elbows wide, not pinched)
   rig.rotateBoneAdditive(rig.bones.lArm, -0.95, 0.55, -0.46);
   rig.rotateBoneAdditive(rig.bones.lForeArm, -1.35, 0, 0);
 
-  rig.rotateBoneAdditive(rig.bones.rArm, -0.68, -0.42, 0.38);
-  rig.rotateBoneAdditive(rig.bones.rForeArm, -1.45, 0, 0);
-
-  // 4. Clench both fists tightly
-  rig.clenchBothFists(1.0);
+  if (isPlasmaMode) {
+    // Keep right cannon out of the block impact line and aimed straight ahead toward enemy
+    rig.rotateBoneAdditive(rig.bones.rArm, -1.30, -0.52, 0.08);
+    rig.rotateBoneAdditive(rig.bones.rForeArm, -0.25, 0, 0);
+    rig.clenchLeftFist(1.0);
+  } else {
+    rig.rotateBoneAdditive(rig.bones.rArm, -0.68, -0.42, 0.38);
+    rig.rotateBoneAdditive(rig.bones.rForeArm, -1.45, 0, 0);
+    // 4. Clench both fists tightly
+    rig.clenchBothFists(1.0);
+  }
 }

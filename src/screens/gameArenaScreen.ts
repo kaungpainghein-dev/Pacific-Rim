@@ -4,6 +4,7 @@ import { Vector3, Color3, Color4 } from "@babylonjs/core/Maths/math";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 
 import { GipsyDanger } from "../characters/jaegers/gipsyDanger/model";
 import { createHarborWorld, HarborWorld } from "../world/harborWorld";
@@ -34,10 +35,12 @@ export class GameArenaScreen implements IGameScreen {
     this.canvas = canvas;
     this.scene = new Scene(this.engine);
     // Dark Pacific storm night palette
-    this.scene.clearColor = new Color4(0.02, 0.04, 0.08, 1.0);
+    this.scene.clearColor = new Color4(0.015, 0.03, 0.065, 1.0);
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogDensity = 0.0018;
-    this.scene.fogColor = new Color3(0.03, 0.06, 0.12);
+    this.scene.fogDensity = 0.0012;
+    this.scene.fogColor = new Color3(0.025, 0.05, 0.10);
+    this.scene.imageProcessingConfiguration.contrast = 1.18;
+    this.scene.imageProcessingConfiguration.exposure = 1.05;
   }
 
   public async init(): Promise<void> {
@@ -134,24 +137,33 @@ export class GameArenaScreen implements IGameScreen {
       createSkybox: false,
       createGround: false,
     });
+    // Cut default IBL wash so metallic armor holds crisp dark contrast
+    this.scene.environmentIntensity = 0.45;
 
-    // Dark moody ocean ambient light
+    // Dark moody ocean ambient light (low fill so shadows stay deep)
     const ambientLight = new HemisphericLight("arenaAmbient", new Vector3(0, 1, 0), this.scene);
-    ambientLight.intensity = 0.6;
-    ambientLight.diffuse = new Color3(0.3, 0.5, 0.8);
-    ambientLight.groundColor = new Color3(0.05, 0.08, 0.15);
-
-    // Moonlight / Searchlight key
-    const moonLight = new DirectionalLight("moonLight", new Vector3(-0.5, -1, 0.7).normalize(), this.scene);
-    moonLight.position = new Vector3(100, 200, -100);
-    moonLight.intensity = 2.8;
-    moonLight.diffuse = new Color3(0.65, 0.85, 1.0);
+    ambientLight.intensity = 0.35;
+    ambientLight.diffuse = new Color3(0.28, 0.45, 0.75);
+    ambientLight.groundColor = new Color3(0.03, 0.05, 0.10);
 
     // City harbor rim fill (cool atmospheric blue, zero yellow glare)
     const harborFill = new DirectionalLight("harborFill", new Vector3(0.4, 0.2, -0.6).normalize(), this.scene);
     harborFill.position = new Vector3(-100, 20, 100);
-    harborFill.intensity = 0.8;
+    harborFill.intensity = 0.55;
     harborFill.diffuse = new Color3(0.25, 0.45, 0.70);
+
+    // Moonlight key — crisp rim/armor highlights without blowing out water
+    const moonLight = new DirectionalLight("moonLight", new Vector3(-0.5, -1, 0.7).normalize(), this.scene);
+    moonLight.position = new Vector3(100, 200, -100);
+    moonLight.intensity = 1.25;
+    moonLight.diffuse = new Color3(0.60, 0.78, 0.98);
+
+    // Controlled HDR bloom — tight kernel, restrained intensity
+    const glow = new GlowLayer("plasmaGlow", this.scene, {
+      mainTextureFixedSize: 512,
+      blurKernelSize: 24,
+    });
+    glow.intensity = 1.15;
   }
 
   private async loadPlayer(): Promise<void> {
@@ -192,6 +204,16 @@ export class GameArenaScreen implements IGameScreen {
         );
         this.world?.triggerWaterRipple(shockwavePos, 2.5);
         this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.1);
+      };
+
+      // Plasma Beam discharge recoil shake and harbor water impact ripple
+      this.player.onPlasmaBeamFire = (muzzlePos: Vector3, aimDir: Vector3) => {
+        this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.35);
+        if (aimDir.y < -0.02 && muzzlePos.y > 0) {
+          const hitDist = Math.min(240, muzzlePos.y / -aimDir.y);
+          const impactPos = muzzlePos.add(aimDir.scale(hitDist));
+          this.world?.triggerWaterRipple(impactPos, 3.0);
+        }
       };
 
       if (badge) {
@@ -248,6 +270,9 @@ export class GameArenaScreen implements IGameScreen {
         this.player?.triggerAttack();
       }
       if (!ev.repeat) {
+        if (code === "keye" || key === "e") {
+          this.player?.togglePlasmaMode();
+        }
         const fHeld = this.keysDown.has("keyf") || this.keysDown.has("f");
         const aHeld = this.keysDown.has("keya") || this.keysDown.has("a") || this.keysDown.has("arrowleft");
         const dHeld = this.keysDown.has("keyd") || this.keysDown.has("d") || this.keysDown.has("arrowright");
