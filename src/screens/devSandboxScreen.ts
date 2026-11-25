@@ -22,6 +22,7 @@ export class DevSandboxScreen implements IGameScreen {
   private readonly baseCameraTarget: Vector3 = new Vector3(0, 44, 0);
 
   // Clean listener cleanup on dispose
+  private keysDown: Set<string> = new Set();
   private keydownHandler?: (ev: KeyboardEvent) => void;
   private keyupHandler?: (ev: KeyboardEvent) => void;
 
@@ -197,6 +198,11 @@ export class DevSandboxScreen implements IGameScreen {
     if (btnPunch) btnPunch.onclick = () => this.player?.triggerAttack();
 
     this.keydownHandler = async (ev: KeyboardEvent) => {
+      const code = ev.code.toLowerCase();
+      const key = ev.key.toLowerCase();
+      this.keysDown.add(code);
+      this.keysDown.add(key);
+
       if (ev.key === "1") setMode("idle");
       if (ev.key === "2") setMode("walk");
       if (ev.key === "3") setMode("turn");
@@ -204,10 +210,22 @@ export class DevSandboxScreen implements IGameScreen {
         ev.preventDefault();
         this.player?.triggerAttack();
       }
-      if (ev.key.toLowerCase() === "g") {
+      if (!ev.repeat) {
+        const fHeld = this.keysDown.has("keyf") || this.keysDown.has("f");
+        const aHeld = this.keysDown.has("keya") || this.keysDown.has("a");
+        const dHeld = this.keysDown.has("keyd") || this.keysDown.has("d");
+        if (fHeld && (code === "keya" || key === "a")) {
+          this.player?.triggerDodge(-1);
+        } else if (fHeld && (code === "keyd" || key === "d")) {
+          this.player?.triggerDodge(1);
+        } else if ((code === "keyf" || key === "f") && aHeld !== dHeld) {
+          this.player?.triggerDodge(aHeld ? -1 : 1);
+        }
+      }
+      if (key === "g") {
         this.player?.setGuard(true);
       }
-      if (ev.key.toLowerCase() === "i") {
+      if (key === "i") {
         if (this.scene.debugLayer.isVisible()) {
           this.scene.debugLayer.hide();
         } else {
@@ -218,7 +236,11 @@ export class DevSandboxScreen implements IGameScreen {
     };
 
     this.keyupHandler = (ev: KeyboardEvent) => {
-      if (ev.key.toLowerCase() === "g") {
+      const code = ev.code.toLowerCase();
+      const key = ev.key.toLowerCase();
+      this.keysDown.delete(code);
+      this.keysDown.delete(key);
+      if (key === "g") {
         this.player?.setGuard(false);
       }
     };

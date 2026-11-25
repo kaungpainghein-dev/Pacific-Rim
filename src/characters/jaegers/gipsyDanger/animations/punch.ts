@@ -21,14 +21,9 @@ export function evaluatePunch(
   let rWristPitch = 0, rWristYaw = 0;
   let lArmPitch = 0, lForeArmPitch = 0;
 
-  // Braced Combat Stance: Step -> Lock -> Reset
-  let lUpLegPitch = 0;
-  let lKneePitch = 0;
-  let lFootPitch = 0;
-
-  let rUpLegPitch = 0;
-  let rUpLegYaw = 0;
-  let rFootPitch = 0;
+  // Braced Brawler Combat Stance: Step & Knee Bend -> Lock -> Reset
+  let stanceWeight = 0;
+  let lTransitKnee = 0;
 
   if (progress < 0.52) {
     // ─────────────────────────────────────────────────────────────
@@ -38,17 +33,10 @@ export function evaluatePunch(
     const p = progress / 0.52;
     const ease = p * p; // Smooth acceleration into step & plant
 
-    rig.clenchRightFist(p);
+    rig.clenchBothFists(p);
 
-    // Left leg: lead step forward (-0.06 pitch) with transit knee clearance
-    lUpLegPitch = -0.06 * ease;
-    lKneePitch = Math.sin(p * Math.PI) * 0.08; // subtle lift during transit, snaps to 0 at 0.52
-    lFootPitch = -(lUpLegPitch + lKneePitch);   // sole stays parallel/flush
-
-    // Right leg: rotates outward (+0.22 yaw) and anchors slightly back (+0.06 pitch)
-    rUpLegYaw = 0.22 * ease;
-    rUpLegPitch = 0.06 * ease;
-    rFootPitch = -rUpLegPitch; // sole stays flat on platform
+    stanceWeight = ease;
+    lTransitKnee = Math.sin(p * Math.PI) * 0.08; // subtle lift during step transit
 
     // Torso yaw & roll coiling right
     spine1Roll = 0.06 * ease;
@@ -91,16 +79,10 @@ export function evaluatePunch(
     const p = (progress - 0.52) / 0.13;
     const ease = Math.pow(p, 1.8);
 
-    rig.clenchRightFist(1.0);
+    rig.clenchBothFists(1.0);
 
-    // Both legs remain completely locked in braced stance
-    lUpLegPitch = -0.06;
-    lKneePitch = 0.0;
-    lFootPitch = 0.06;
-
-    rUpLegYaw = 0.22;
-    rUpLegPitch = 0.06;
-    rFootPitch = -0.06;
+    // Both legs remain completely locked in knee-bent brawler stance
+    stanceWeight = 1.0;
 
     // Torso snaps through
     spine1Roll = Scalar.Lerp(0.06, -0.03, ease);
@@ -155,16 +137,10 @@ export function evaluatePunch(
     const p = (progress - 0.65) / 0.35;
     const ease = 1 - Math.cos((p * Math.PI) / 2); // Smooth cosine deceleration back to neutral
 
-    rig.clenchRightFist(1.0 - ease);
+    rig.clenchBothFists(1.0 - ease);
 
     // Legs smoothly reset back to neutral (0.0)
-    lUpLegPitch = Scalar.Lerp(-0.06, 0.0, ease);
-    lKneePitch = 0.0;
-    lFootPitch = Scalar.Lerp(0.06, 0.0, ease);
-
-    rUpLegYaw = Scalar.Lerp(0.22, 0.0, ease);
-    rUpLegPitch = Scalar.Lerp(0.06, 0.0, ease);
-    rFootPitch = Scalar.Lerp(-0.06, 0.0, ease);
+    stanceWeight = 1.0 - ease;
 
     spine1Roll = Scalar.Lerp(-0.03, 0.0, ease);
     spine1Yaw = Scalar.Lerp(0.22, 0.0, ease);
@@ -196,17 +172,25 @@ export function evaluatePunch(
     lForeArmPitch = Scalar.Lerp(-1.70, 0.0, ease);
   }
 
-  // Lower body: Planted Stance (Step -> Lock -> Reset)
-  rig.setPelvisYOffset(0);
+  // Lower body: Knee-Bent Brawler Stance (grounded flush at pelvis -0.10)
+  const lUpLegPitch = -0.12 * stanceWeight;
+  const lKneePitch = 0.24 * stanceWeight + lTransitKnee;
+  const lFootPitch = -(lUpLegPitch + lKneePitch);
+
+  const rUpLegPitch = 0.10 * stanceWeight;
+  const rKneePitch = 0.22 * stanceWeight;
+  const rFootPitch = -(rUpLegPitch + rKneePitch);
+
+  rig.setPelvisYOffset(-0.10 * stanceWeight);
   rig.rotateBoneAdditive(rig.bones.pelvis, 0, 0, 0);
 
-  rig.rotateBoneAdditive(rig.bones.lUpLeg, lUpLegPitch, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.lUpLeg, lUpLegPitch, -0.08 * stanceWeight, -0.10 * stanceWeight);
   rig.rotateBoneAdditive(rig.bones.lKnee, lKneePitch, 0, 0);
-  rig.rotateBoneAdditive(rig.bones.lFoot, lFootPitch, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.lFoot, lFootPitch, 0, 0.10 * stanceWeight);
 
-  rig.rotateBoneAdditive(rig.bones.rUpLeg, rUpLegPitch, rUpLegYaw, 0);
-  rig.rotateBoneAdditive(rig.bones.rKnee, 0, 0, 0);
-  rig.rotateBoneAdditive(rig.bones.rFoot, rFootPitch, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.rUpLeg, rUpLegPitch, 0.22 * stanceWeight, 0.10 * stanceWeight);
+  rig.rotateBoneAdditive(rig.bones.rKnee, rKneePitch, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.rFoot, rFootPitch, 0, -0.10 * stanceWeight);
 
   // Torso & Conn-Pod
   rig.rotateBoneAdditive(rig.bones.spine1, 0, spine1Yaw, spine1Roll);

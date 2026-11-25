@@ -92,6 +92,10 @@ export class GipsyDanger implements ICharacter {
     this.animator.setGuard(guarding);
   }
 
+  public triggerDodge(dir: -1 | 1): void {
+    this.animator.triggerDodge(dir);
+  }
+
   public setMode(mode: CharacterMode): void {
     this.animator.mode = mode;
   }
@@ -106,6 +110,14 @@ export class GipsyDanger implements ICharacter {
 
   public get isAttacking(): boolean {
     return this.animator.isAttacking;
+  }
+
+  public get isGuarding(): boolean {
+    return this.animator.isGuarding;
+  }
+
+  public get isDodging(): boolean {
+    return this.animator.isDodging;
   }
 
   public get position(): Vector3 {
@@ -124,6 +136,35 @@ export class GipsyDanger implements ICharacter {
    */
   public move(moveDir: Vector3, deltaTime: number): void {
     if (this.animator.isAttacking) return;
+
+    // Lateral Tekken sidestep keeps chest squared forward along true perpendicular axis
+    if (this.animator.isDodging) {
+      const yaw = this.meshes[0].rotation.y;
+      const forwardX = -Math.sin(yaw);
+      const forwardZ = -Math.cos(yaw);
+      const rightX = forwardZ;
+      const rightZ = -forwardX;
+      const latStep = this.animator.dodgeDir * this.animator.dodgeVelocity * deltaTime;
+      const newX = this.meshes[0].position.x + rightX * latStep;
+      const newZ = this.meshes[0].position.z + rightZ * latStep;
+
+      const elevation = getGroundElevation(newX, newZ, this.meshes[0].position.y);
+      if (!elevation.isBlocked) {
+        this.meshes[0].position.x = newX;
+        this.meshes[0].position.z = newZ;
+      }
+      this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
+      this.animator.stairFactor = elevation.stairFactor;
+      return;
+    }
+
+    // Anchor locomotion while planted in Armored Forearm Block
+    if (this.animator.isGuarding) {
+      const elevation = getGroundElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
+      this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
+      this.animator.stairFactor = elevation.stairFactor;
+      return;
+    }
 
     // 1. No directional input
     if (moveDir.lengthSquared() < 0.001) {

@@ -54,15 +54,8 @@ export class GameArenaScreen implements IGameScreen {
     }
 
     if (this.player) {
-      // Horizontal camera-relative forward and right vectors
-      const camForward = this.camera.target.subtract(this.camera.position);
-      camForward.y = 0;
-      if (camForward.lengthSquared() < 0.0001) {
-        camForward.set(0, 0, 1);
-      } else {
-        camForward.normalize();
-      }
-      const camRight = new Vector3(camForward.z, 0, -camForward.x);
+      const camRight = this.getCameraRight();
+      const camForward = new Vector3(-camRight.z, 0, camRight.x);
 
       const moveDir = new Vector3(0, 0, 0);
       if (this.keysDown.has("keyw") || this.keysDown.has("w") || this.keysDown.has("arrowup")) {
@@ -101,6 +94,27 @@ export class GameArenaScreen implements IGameScreen {
     } else {
       this.camera.target.copyFrom(this.baseCameraTarget);
     }
+  }
+
+  private getCameraRight(): Vector3 {
+    const camForward = this.camera.target.subtract(this.camera.position);
+    camForward.y = 0;
+    if (camForward.lengthSquared() < 0.0001) {
+      camForward.set(0, 0, 1);
+    } else {
+      camForward.normalize();
+    }
+    return new Vector3(camForward.z, 0, -camForward.x);
+  }
+
+  private triggerCameraDodge(screenDir: -1 | 1): void {
+    if (!this.player) return;
+    const camRight = this.getCameraRight();
+    const yaw = this.player.meshes[0].rotation.y;
+    const gipsyRightX = -Math.cos(yaw);
+    const gipsyRightZ = Math.sin(yaw);
+    const sign: -1 | 1 = (camRight.x * gipsyRightX + camRight.z * gipsyRightZ) >= 0 ? 1 : -1;
+    this.player.triggerDodge((screenDir * sign) as -1 | 1);
   }
 
   private initCamera(): void {
@@ -232,6 +246,18 @@ export class GameArenaScreen implements IGameScreen {
       if (code === "space" || key === " ") {
         ev.preventDefault();
         this.player?.triggerAttack();
+      }
+      if (!ev.repeat) {
+        const fHeld = this.keysDown.has("keyf") || this.keysDown.has("f");
+        const aHeld = this.keysDown.has("keya") || this.keysDown.has("a") || this.keysDown.has("arrowleft");
+        const dHeld = this.keysDown.has("keyd") || this.keysDown.has("d") || this.keysDown.has("arrowright");
+        if (fHeld && (code === "keya" || key === "a" || key === "arrowleft")) {
+          this.triggerCameraDodge(-1);
+        } else if (fHeld && (code === "keyd" || key === "d" || key === "arrowright")) {
+          this.triggerCameraDodge(1);
+        } else if ((code === "keyf" || key === "f") && aHeld !== dHeld) {
+          this.triggerCameraDodge(aHeld ? -1 : 1);
+        }
       }
       if (key === "1") setMode("idle");
       if (key === "2") setMode("walk");

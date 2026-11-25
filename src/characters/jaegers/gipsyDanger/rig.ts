@@ -50,6 +50,10 @@ export class GipsyDangerRig {
   public rightThumb1: Bone | null = null;
   public rightThumb2: Bone | null = null;
   public rightThumb3: Bone | null = null;
+  public leftFingerBones: Bone[] = [];
+  public leftThumb1: Bone | null = null;
+  public leftThumb2: Bone | null = null;
+  public leftThumb3: Bone | null = null;
   public pelvisRestPos: Vector3 | null = null;
   
   // Cache rest-pose local rotations so procedural math is purely additive
@@ -65,6 +69,10 @@ export class GipsyDangerRig {
     this.rightThumb1 = this.findBone("R Thumb1_046");
     this.rightThumb2 = this.findBone("R Thumb2_047");
     this.rightThumb3 = this.findBone("R Thumb3_048");
+    this.leftFingerBones = this.skeleton.bones.filter(b => /^L (Point|Mid|Ring|Pinky)\d/i.test(b.name));
+    this.leftThumb1 = this.findBone("L Thumb1_080");
+    this.leftThumb2 = this.findBone("L Thumb2_081");
+    this.leftThumb3 = this.findBone("L Thumb3_082");
     this.cacheRestRotations();
 
     if (this.bones.pelvis) {
@@ -221,24 +229,42 @@ export class GipsyDangerRig {
     }
   }
 
+  private clenchHand(
+    fingers: Bone[],
+    thumb1: Bone | null,
+    thumb2: Bone | null,
+    thumb3: Bone | null,
+    sideSign: 1 | -1,
+    curlWeight: number
+  ): void {
+    // Four fingers curl along mirrored Z hinge (-Z right, +Z left); thumbs mirror yaw/roll
+    for (const fingerBone of fingers) {
+      this.rotateBoneAdditive(fingerBone, 0, 0, -0.88 * sideSign * curlWeight);
+    }
+    if (thumb1) {
+      this.rotateBoneAdditive(thumb1, 0, -0.40 * sideSign * curlWeight, -0.52 * sideSign * curlWeight);
+    }
+    if (thumb2) {
+      this.rotateBoneAdditive(thumb2, 0.75 * curlWeight, 0, 0);
+    }
+    if (thumb3) {
+      this.rotateBoneAdditive(thumb3, 0.60 * curlWeight, 0, 0);
+    }
+  }
+
   /**
-   * Curls the four fingers on their true mechanical hinge (-Z roll) and wraps the thumb over the knuckles.
+   * Curls the four right fingers on their true mechanical hinge (-Z roll) and wraps the right thumb.
    */
   public clenchRightFist(curlWeight: number): void {
-    // 1. Four fingers: deeper curl along true hinge axis (-Z roll) into palm
-    for (const fingerBone of this.rightFingerBones) {
-      this.rotateBoneAdditive(fingerBone, 0, 0, -0.88 * curlWeight);
-    }
-    // 2. Thumb: oppose base and fold tightly over index/middle knuckles
-    if (this.rightThumb1) {
-      this.rotateBoneAdditive(this.rightThumb1, 0, -0.40 * curlWeight, -0.52 * curlWeight);
-    }
-    if (this.rightThumb2) {
-      this.rotateBoneAdditive(this.rightThumb2, 0.75 * curlWeight, 0, 0);
-    }
-    if (this.rightThumb3) {
-      this.rotateBoneAdditive(this.rightThumb3, 0.60 * curlWeight, 0, 0);
-    }
+    this.clenchHand(this.rightFingerBones, this.rightThumb1, this.rightThumb2, this.rightThumb3, 1, curlWeight);
+  }
+
+  /**
+   * Curls both fists symmetrically for heavy defensive braces.
+   */
+  public clenchBothFists(curlWeight: number): void {
+    this.clenchRightFist(curlWeight);
+    this.clenchHand(this.leftFingerBones, this.leftThumb1, this.leftThumb2, this.leftThumb3, -1, curlWeight);
   }
 
   /**

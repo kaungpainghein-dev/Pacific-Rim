@@ -1,11 +1,11 @@
 import { GipsyDangerRig } from "./rig";
-import { Scalar } from "@babylonjs/core/Maths/math.scalar";
 import type { ICharacterAnimator, CharacterMode } from "../../common/types";
 
 import { evaluateIdle } from "./animations/idle";
 import { evaluateWalk } from "./animations/walk";
 import { evaluatePunch } from "./animations/punch";
 import { evaluateGuard } from "./animations/guard";
+import { DODGE_DURATION, evaluateDodge, getDodgeLateralSpeed } from "./animations/dodge";
 import { evaluateTurn, TURN_CADENCE, TURN_LEAD_IN } from "./animations/turn";
 
 export class GipsyDangerAnimator implements ICharacterAnimator {
@@ -17,7 +17,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   }
 
   public set mode(newMode: CharacterMode) {
-    if (this.isPunching) return; // Lock state changes while attack is proceeding
+    if (this.isPunching || this.isDodging) return; // Lock locomotion switches during attack/dodge
     if (this._mode !== newMode) {
       // Settled idle->walk uses walkAmp alone so two smoothsteps don't stack into a burst
       if (this._mode === "idle" && newMode === "walk" && this.transitionTime >= this.transitionDuration) {
@@ -60,9 +60,24 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   // Stair climb slope factor (0 = flat, 1 = climbing ocean-to-land stairs)
   public stairFactor: number = 0;
 
-  // Guard animation blend weight
-  private guardWeight: number = 0; // 0 (released) to 1 (guarding)
+  // Guard & Dodge states
   public isGuarding: boolean = false;
+  private isDodgingState: boolean = false;
+  private dodgeProgress: number = 0;
+  private dodgeStompFired: boolean = false;
+  public dodgeDir: -1 | 1 = 1;
+
+  public get isDodging(): boolean {
+    return this.isDodgingState;
+  }
+
+  public get isDodgeInvulnerable(): boolean {
+    return this.isDodgingState && this.dodgeProgress >= 0.10 && this.dodgeProgress <= 0.82;
+  }
+
+  public get dodgeVelocity(): number {
+    return this.isDodgingState ? getDodgeLateralSpeed(this.dodgeProgress) : 0;
+  }
 
   // Impact callbacks for camera and world VFX
   public onFootstepImpact?: (foot: "left" | "right") => void;
@@ -90,19 +105,40 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   }
 
   public triggerAttack(): void {
-    if (!this.isPunching) {
-      this.beginTransition(0.20);
+    // Allow counter-punch cancel during the final dodge recovery settle (>= 0.80)
+    if (!this.isPunching && (!this.isDodgingState || this.dodgeProgress >= 0.80)) {
+      const fromGuard = this.isGuarding && !this.isDodgingState;
+      this.beginTransition(fromGuard ? 0.55 : this.isDodgingState ? 0.28 : 0.20);
+      this.isDodgingState = false;
+      this.dodgeProgress = 0;
       this.isPunching = true;
-      this.punchProgress = 0;
+      // Start partway into wind-up from guard so arms coil directly instead of dropping to idle first
+      this.punchProgress = fromGuard ? 0.22 : 0;
       this.punchImpactTriggered = false;
-      this.guardWeight = 0;
+      this.turnTime = 0;
+      this.prevTurnSin = 0;
+    }
+  }
+
+  public triggerDodge(dir: -1 | 1): void {
+    if (!this.isPunching && !this.isDodgingState) {
+      this.beginTransition(0.10);
+      this.isDodgingState = true;
+      this.dodgeProgress = 0;
+      this.dodgeDir = dir;
+      this.dodgeStompFired = false;
       this.turnTime = 0;
       this.prevTurnSin = 0;
     }
   }
 
   public setGuard(guarding: boolean): void {
+    if (this.isGuarding === guarding) return;
     this.isGuarding = guarding;
+    if (!this.isPunching && !this.isDodgingState) {
+      this.beginTransition(guarding ? 0.48 : 0.52);
+      if (guarding) this._mode = "idle";
+    }
   }
 
   public update(deltaTime: number): void {
@@ -112,26 +148,48 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     this.turbineRotation = (this.turbineRotation + deltaTime * 12.0) % (Math.PI * 2);
     this.rig.rotateBoneAdditive(this.rig.bones.turbine, 0, this.turbineRotation, 0);
 
-    // 2. Guard blend weight transition (locked out while attacking)
-    const targetGuard = this.isGuarding && !this.isPunching ? 1 : 0;
-    this.guardWeight = Scalar.Lerp(this.guardWeight, targetGuard, deltaTime * 8.0);
-
-    // 3. Heavy Punch animation progress (~2.5s colossal strike cycle)
+    // 2. Active action progress (Attack & Dodge)
     if (this.isPunching) {
       this.punchProgress += deltaTime * 0.40;
       if (this.punchProgress >= 1) {
-        this.beginTransition(0.25);
+        this.beginTransition(this.isGuarding ? 0.50 : 0.25);
         this.punchProgress = 0;
         this.isPunching = false;
-        this.rig.clenchRightFist(0);
+        this.rig.clenchBothFists(0);
       }
     }
 
-    // 4. Evaluate base pose based on current mode
-    // When attacking, suppress walk/turn cycles completely so punch kinematics have 100% authority
+    if (this.isDodgingState) {
+      this.dodgeProgress += deltaTime / DODGE_DURATION;
+      if (this.dodgeProgress >= 1) {
+        this.beginTransition(0.22);
+        this.dodgeProgress = 0;
+        this.isDodgingState = false;
+      }
+    }
+
+    // 3. Evaluate base pose based on priority: Attack > Dodge > Armored Forearm Block > Locomotion
     if (this.isPunching) {
       evaluateIdle(this.rig, this.time);
+      this.punchImpactTriggered = evaluatePunch(
+        this.rig,
+        this.punchProgress,
+        this.punchImpactTriggered,
+        this.onPunchImpact,
+        this.onFootstepImpact
+      );
+    } else if (this.isDodgingState) {
+      this.dodgeStompFired = evaluateDodge(
+        this.rig,
+        this.dodgeProgress,
+        this.dodgeDir,
+        this.dodgeStompFired,
+        this.onFootstepImpact
+      );
+    } else if (this.isGuarding) {
+      evaluateGuard(this.rig);
     } else {
+      this.rig.clenchBothFists(0);
       switch (this._mode) {
         case "walk": {
           this.walkTime += deltaTime;
@@ -171,22 +229,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
       }
     }
 
-    // 5. Layer Punch and Guard on top of base pose
-    if (this.isPunching) {
-      this.punchImpactTriggered = evaluatePunch(
-        this.rig,
-        this.punchProgress,
-        this.punchImpactTriggered,
-        this.onPunchImpact,
-        this.onFootstepImpact
-      );
-    }
-
-    if (!this.isPunching && this.guardWeight > 0.01) {
-      evaluateGuard(this.rig, this.guardWeight);
-    }
-
-    // 6. Smooth pose cross-fade across mode changes (walk <-> idle <-> turn <-> punch)
+    // 4. Smooth pose cross-fade across mode changes (walk <-> idle <-> turn <-> guard <-> punch)
     if (this.transitionTime < this.transitionDuration) {
       this.transitionTime = Math.min(this.transitionDuration, this.transitionTime + deltaTime);
       const p = this.transitionTime / this.transitionDuration;
