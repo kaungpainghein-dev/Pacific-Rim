@@ -9,8 +9,22 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Inspector } from "@babylonjs/inspector";
 
+import type { GroundElevationResolver, ICharacter } from "../characters/common/types";
 import { GipsyDanger } from "../characters/jaegers/gipsyDanger/model";
+import { ObsidianFury } from "../characters/jaegers/obsidianFury/model";
+import {
+  OBSIDIAN_ESTIMATED_WIDTH_M,
+  OBSIDIAN_TARGET_HEIGHT_M,
+} from "../characters/jaegers/obsidianFury/modelMetaData";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
+
+export type SandboxCharacterId = "gipsy" | "obsidian";
+
+const SANDBOX_FLAT_GROUND: GroundElevationResolver = () => ({
+  y: 0,
+  stairFactor: 0,
+  isBlocked: false,
+});
 
 export class DevSandboxScreen implements IGameScreen {
   public readonly id: ScreenId = "dev";
@@ -19,15 +33,25 @@ export class DevSandboxScreen implements IGameScreen {
   private engine: Engine;
   private canvas: HTMLCanvasElement;
   private camera!: ArcRotateCamera;
-  private player: GipsyDanger | null = null;
+  private player: ICharacter | null = null;
+  private activeCharId: SandboxCharacterId = "gipsy";
+  private isLoadingModel: boolean = false;
   private cameraTrauma: number = 0;
   private readonly baseCameraTarget: Vector3 = new Vector3(0, 44, 0);
   private readonly updateFps: (deltaTime: number) => void;
 
-  // Clean listener cleanup on dispose
+  // Sandbox animation test & WASD control state
+  private manualLoopMode: "none" | "walk" | "turn" | "sidewalk" = "none";
+  private devTurnDir: number = 1;
+  private devSideWalkDir: -1 | 1 = 1;
+  private guardToggled: boolean = false;
+  private wasdStrafeMode: boolean = false;
+  private wasdWasActive: boolean = false;
+
   private keysDown: Set<string> = new Set();
   private keydownHandler?: (ev: KeyboardEvent) => void;
   private keyupHandler?: (ev: KeyboardEvent) => void;
+  private blurHandler?: () => void;
 
   constructor(engine: Engine, canvas: HTMLCanvasElement) {
     this.engine = engine;
@@ -38,16 +62,18 @@ export class DevSandboxScreen implements IGameScreen {
   }
 
   public async init(): Promise<void> {
+    this.setDevUiVisible(true);
     this.initCamera();
     this.initLighting();
     this.initEnvironment();
-    await this.loadModel();
     this.initInputs();
+    await this.loadCharacter("gipsy");
   }
 
   public update(deltaTime: number): void {
     this.updateFps(deltaTime);
     if (this.player) {
+      this.updateWasdLocomotion(deltaTime);
       this.player.update(deltaTime);
       this.baseCameraTarget.set(
         this.player.position.x,
@@ -69,10 +95,77 @@ export class DevSandboxScreen implements IGameScreen {
     }
   }
 
+  private getCameraRight(): Vector3 {
+    const camForward = this.camera.target.subtract(this.camera.position);
+    camForward.y = 0;
+    if (camForward.lengthSquared() < 0.0001) {
+      camForward.set(0, 0, 1);
+    } else {
+      camForward.normalize();
+    }
+    return new Vector3(camForward.z, 0, -camForward.x);
+  }
+
+  private updateWasdLocomotion(deltaTime: number): void {
+    if (!this.player) return;
+
+    const camRight = this.getCameraRight();
+    const camForward = new Vector3(-camRight.z, 0, camRight.x);
+
+    const moveDir = new Vector3(0, 0, 0);
+    if (this.keysDown.has("keyw") || this.keysDown.has("w") || this.keysDown.has("arrowup")) {
+      moveDir.addInPlace(camForward);
+    }
+    if (this.keysDown.has("keys") || this.keysDown.has("s") || this.keysDown.has("arrowdown")) {
+      moveDir.subtractInPlace(camForward);
+    }
+    if (this.keysDown.has("keya") || this.keysDown.has("a") || this.keysDown.has("arrowleft")) {
+      moveDir.subtractInPlace(camRight);
+    }
+    if (this.keysDown.has("keyd") || this.keysDown.has("d") || this.keysDown.has("arrowright")) {
+      moveDir.addInPlace(camRight);
+    }
+
+    const hasWasdInput = moveDir.lengthSquared() >= 0.001;
+    if (hasWasdInput) {
+      if (this.manualLoopMode !== "none") {
+        this.manualLoopMode = "none";
+        this.syncModeButtons("idle");
+      }
+      this.wasdWasActive = true;
+      const lockFacingYaw = this.wasdStrafeMode ? this.player.rotation.y : undefined;
+      this.player.move(moveDir, deltaTime, lockFacingYaw, SANDBOX_FLAT_GROUND);
+      return;
+    }
+
+    if (this.wasdWasActive) {
+      this.wasdWasActive = false;
+      this.player.move(Vector3.Zero(), deltaTime, undefined, SANDBOX_FLAT_GROUND);
+      return;
+    }
+
+    // Drive looped animation tests when idle from WASD
+    if (this.manualLoopMode === "walk" && !this.player.isGuarding && !this.player.isAttacking) {
+      this.player.animator.setStrafeDirection?.(0);
+      if (this.player.mode !== "walk") this.player.setMode?.("walk");
+    } else if (this.manualLoopMode === "sidewalk" && !this.player.isGuarding && !this.player.isAttacking) {
+      // Drive real lateral move() during SideWalk button preview so Phase 2 pelvis shift matches Gipsy
+      const yaw = this.player.rotation.y;
+      const rightX = -Math.cos(yaw) * this.devSideWalkDir;
+      const rightZ = Math.sin(yaw) * this.devSideWalkDir;
+      this.player.move(new Vector3(rightX, 0, rightZ), deltaTime, yaw, SANDBOX_FLAT_GROUND);
+    } else if (this.manualLoopMode === "turn" && !this.player.isGuarding && !this.player.isAttacking) {
+      this.player.animator.setStrafeDirection?.(0);
+      this.player.animator.setTurnDirection?.(this.devTurnDir);
+      if (this.player.mode !== "turn") this.player.setMode?.("turn");
+    }
+  }
+
   private initCamera(): void {
-    // 360-degree orbital inspection camera framed on Gipsy Danger center (~44m)
+    // 360-degree orbital inspection camera framed on Jaeger center (~44m)
     this.camera = new ArcRotateCamera("camera", -Math.PI / 2, Math.PI / 2.3, 130, new Vector3(0, 44, 0), this.scene);
     this.camera.attachControl(this.canvas, true);
+    this.camera.inputs.removeByType("ArcRotateCameraKeyboardMoveInput");
     this.camera.wheelPrecision = 15;
     this.camera.minZ = 0.5;
     this.camera.maxZ = 3000;
@@ -103,7 +196,7 @@ export class DevSandboxScreen implements IGameScreen {
     rimLight.intensity = 1.5;
     rimLight.diffuse = new Color3(0.3, 0.6, 1.0);
 
-    // Optical HDR bloom for Plasma Cannon core, concentric rings, and beam
+    // Optical HDR bloom for Plasma Cannon & Obsidian Fire-Saw / Shoulder Missiles
     const glow = new GlowLayer("plasmaGlow", this.scene, {
       mainTextureFixedSize: 256,
       blurKernelSize: 20,
@@ -112,7 +205,6 @@ export class DevSandboxScreen implements IGameScreen {
   }
 
   private initEnvironment(): void {
-    // Hangar tarmac ground floor
     const ground = MeshBuilder.CreateGround("ground", { width: 400, height: 400, subdivisions: 2 }, this.scene);
     const groundMat = new StandardMaterial("groundMat", this.scene);
     groundMat.diffuseColor = new Color3(0.12, 0.16, 0.22);
@@ -120,7 +212,6 @@ export class DevSandboxScreen implements IGameScreen {
     groundMat.roughness = 0.85;
     ground.material = groundMat;
 
-    // Center circular launch silo platform
     const platform = MeshBuilder.CreateCylinder("siloPlatform", { diameter: 100, height: 0.4, tessellation: 64 }, this.scene);
     platform.position.y = 0.2;
     const platformMat = new StandardMaterial("platformMat", this.scene);
@@ -130,40 +221,82 @@ export class DevSandboxScreen implements IGameScreen {
     platform.material = platformMat;
   }
 
-  private async loadModel(): Promise<void> {
+  private async loadCharacter(charId: SandboxCharacterId): Promise<void> {
+    if (this.isLoadingModel) return;
+    this.isLoadingModel = true;
+
     const badge = document.getElementById("status-badge");
     const stats = document.getElementById("model-stats");
 
-    if (badge) badge.textContent = "Loading Gipsy Danger...";
+    if (this.player) {
+      this.player.dispose?.();
+      this.player = null;
+    }
+
+    this.activeCharId = charId;
+    this.manualLoopMode = "none";
+    this.guardToggled = false;
+    this.wasdWasActive = false;
+    this.syncCharacterUi();
+    this.syncModeButtons("idle");
+
+    const label = charId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
+    if (badge) {
+      badge.textContent = `Loading ${label}...`;
+      badge.style.background = "rgba(56, 189, 248, 0.15)";
+      badge.style.color = "#38bdf8";
+    }
 
     try {
-      this.player = await GipsyDanger.load(this.scene, {
-        onProgress: (pct) => {
-          if (badge) badge.textContent = `Downloading ${pct}%`;
-        },
-      });
+      if (charId === "obsidian") {
+        const obsidian = await ObsidianFury.load(this.scene, {
+          onProgress: (pct) => {
+            if (badge) badge.textContent = `Downloading ${pct}%`;
+          },
+        });
+        obsidian.animator.onFootstepImpact = () => {
+          this.cameraTrauma = Math.min(1.0, this.cameraTrauma + 0.28);
+        };
+        obsidian.animator.onMeleeImpact = (hitIndex) => {
+          const impulse = hitIndex === 2 ? 1.35 : 0.85;
+          this.cameraTrauma = Math.min(2.2, this.cameraTrauma + impulse);
+        };
+        obsidian.onShoulderMissileFire = () => {
+          this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.05);
+        };
+        this.player = obsidian;
+      } else {
+        const gipsy = await GipsyDanger.load(this.scene, {
+          onProgress: (pct) => {
+            if (badge) badge.textContent = `Downloading ${pct}%`;
+          },
+        });
+        gipsy.animator.onFootstepImpact = () => {
+          this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.68);
+        };
+        gipsy.animator.onPunchImpact = () => {
+          this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.1);
+        };
+        gipsy.onPlasmaBeamFire = () => {
+          this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.35);
+        };
+        this.player = gipsy;
+      }
 
-      this.camera.zoomOn(this.player.meshes, true);
+      this.baseCameraTarget.set(0, 44, 0);
+      this.camera.target.copyFrom(this.baseCameraTarget);
       this.camera.radius = 130;
-
-      this.player.animator.onFootstepImpact = () => {
-        this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.68);
-      };
-      this.player.animator.onPunchImpact = () => {
-        this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.1);
-      };
-      this.player.onPlasmaBeamFire = () => {
-        this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.35);
-      };
 
       if (badge) {
         badge.textContent = "ONLINE // READY";
         badge.style.background = "rgba(34, 197, 94, 0.2)";
         badge.style.color = "#4ade80";
       }
-      if (stats) {
+      if (stats && this.player) {
+        const h = charId === "obsidian" ? OBSIDIAN_TARGET_HEIGHT_M.toFixed(1) : "88.0";
+        const w = charId === "obsidian" ? OBSIDIAN_ESTIMATED_WIDTH_M.toFixed(1) : "45.0";
         stats.innerHTML = `
-          Height: <b>88.0m</b> | Width: <b>45.0m</b><br/>
+          Height: <b>${h}m</b> | Width: <b>${w}m</b><br/>
           Meshes: <b>${this.player.meshes.length}</b> | Bones: <b>${this.player.skeleton.bones.length}</b><br/>
           Procedural Animation: <b style="color: #38bdf8;">Active</b>
         `;
@@ -178,40 +311,167 @@ export class DevSandboxScreen implements IGameScreen {
       if (stats) {
         stats.innerHTML = `<span style="color: #f87171; font-weight: bold;">Error: ${err?.message || JSON.stringify(err)}</span>`;
       }
+    } finally {
+      this.isLoadingModel = false;
     }
   }
 
-  private initInputs(): void {
+  private toggleRangedSystem(): void {
+    if (!this.player) return;
+    if (this.activeCharId === "obsidian") {
+      this.player.toggleMissileMode?.();
+    } else {
+      this.player.togglePlasmaMode?.();
+    }
+    this.syncCharacterUi();
+  }
+
+  private triggerRangedAction(): void {
+    if (!this.player) return;
+    if (this.activeCharId === "obsidian") {
+      if (this.player.isMissileMode) {
+        this.player.triggerRangedAttack?.();
+      }
+    } else if (this.player.isPlasmaMode) {
+      this.player.triggerAttack();
+    }
+  }
+
+  private setAnimationTestMode(mode: "idle" | "walk" | "turn" | "sidewalk"): void {
+    if (!this.player) return;
+    this.guardToggled = false;
+    this.player.setGuard?.(false);
+
+    if (mode === "turn") {
+      if (this.manualLoopMode === "turn") this.devTurnDir = -this.devTurnDir;
+      this.manualLoopMode = "turn";
+      this.player.animator.setStrafeDirection?.(0);
+      this.player.animator.setTurnDirection?.(this.devTurnDir);
+      this.player.setMode?.("turn");
+    } else if (mode === "sidewalk") {
+      if (this.manualLoopMode === "sidewalk") this.devSideWalkDir = this.devSideWalkDir === 1 ? -1 : 1;
+      this.manualLoopMode = "sidewalk";
+      this.player.animator.setStrafeDirection?.(this.devSideWalkDir);
+      this.player.setMode?.("walk");
+    } else if (mode === "walk") {
+      this.manualLoopMode = "walk";
+      this.player.animator.setStrafeDirection?.(0);
+      this.player.setMode?.("walk");
+    } else {
+      this.manualLoopMode = "none";
+      this.player.animator.setStrafeDirection?.(0);
+      this.player.setMode?.("idle");
+    }
+
+    this.syncModeButtons(mode);
+  }
+
+  private syncCharacterUi(): void {
+    const isObsidian = this.activeCharId === "obsidian";
+    document.getElementById("btn-char-gipsy")?.classList.toggle("active", !isObsidian);
+    document.getElementById("btn-char-obsidian")?.classList.toggle("active", isObsidian);
+
+    const title = document.getElementById("jaeger-title");
+    if (title) {
+      title.innerHTML = isObsidian
+        ? `<span>🔥</span> Obsidian Fury // Drone Jaeger`
+        : `<span>⚡</span> Gipsy Danger // Mark-3`;
+    }
+
+    const btnPunch = document.getElementById("btn-punch");
+    if (btnPunch) {
+      btnPunch.textContent = isObsidian ? "Sword Combo (Space)" : "Punch (Space)";
+    }
+
+    const btnRangedArm = document.getElementById("btn-ranged-arm");
+    if (btnRangedArm) {
+      const armed = isObsidian ? Boolean(this.player?.isMissileMode) : Boolean(this.player?.isPlasmaMode);
+      btnRangedArm.textContent = isObsidian
+        ? (armed ? "Pods: Open (E)" : "Pods: Closed (E)")
+        : (armed ? "Plasma: Armed (E)" : "Plasma: Off (E)");
+      btnRangedArm.classList.toggle("active", armed);
+    }
+
+    const btnRanged = document.getElementById("btn-ranged");
+    if (btnRanged) {
+      btnRanged.textContent = isObsidian ? "Fire Missiles (R)" : "Fire Plasma (R)";
+    }
+  }
+
+  private syncModeButtons(active: "idle" | "walk" | "turn" | "sidewalk"): void {
     const btnIdle = document.getElementById("btn-idle");
     const btnWalk = document.getElementById("btn-walk");
     const btnTurn = document.getElementById("btn-turn");
+    const btnSideWalk = document.getElementById("btn-sidewalk");
+    const btnGuard = document.getElementById("btn-guard");
+
+    btnIdle?.classList.toggle("active", active === "idle" && !this.guardToggled);
+    btnWalk?.classList.toggle("active", active === "walk" && !this.guardToggled);
+    btnTurn?.classList.toggle("active", active === "turn" && !this.guardToggled);
+    btnSideWalk?.classList.toggle("active", active === "sidewalk" && !this.guardToggled);
+    btnGuard?.classList.toggle("active", this.guardToggled);
+
+    if (btnTurn) {
+      btnTurn.textContent =
+        active === "turn" ? (this.devTurnDir > 0 ? "Turn Right (3)" : "Turn Left (3)") : "Turn (3)";
+    }
+    if (btnSideWalk) {
+      btnSideWalk.textContent =
+        active === "sidewalk" ? (this.devSideWalkDir > 0 ? "SideWalk R (4)" : "SideWalk L (4)") : "SideWalk (4)";
+    }
+  }
+
+  private setDevUiVisible(visible: boolean): void {
+    const charBar = document.getElementById("dev-char-bar");
+    if (charBar) charBar.style.display = visible ? "flex" : "none";
+    document.querySelectorAll<HTMLElement>(".dev-only").forEach((el) => {
+      el.style.display = visible ? "" : "none";
+    });
+  }
+
+  private initInputs(): void {
+    const btnGipsy = document.getElementById("btn-char-gipsy");
+    const btnObsidian = document.getElementById("btn-char-obsidian");
+    const btnIdle = document.getElementById("btn-idle");
+    const btnWalk = document.getElementById("btn-walk");
+    const btnTurn = document.getElementById("btn-turn");
+    const btnSideWalk = document.getElementById("btn-sidewalk");
+    const btnGuard = document.getElementById("btn-guard");
     const btnPunch = document.getElementById("btn-punch");
+    const btnRangedArm = document.getElementById("btn-ranged-arm");
+    const btnRanged = document.getElementById("btn-ranged");
+    const btnStrafeLock = document.getElementById("btn-strafe-lock");
     const btnInspector = document.getElementById("btn-inspector");
 
-    let devTurnDir = 1;
-    const setMode = (mode: "idle" | "walk" | "turn") => {
-      if (this.player) {
-        if (mode === "turn") {
-          if (this.player.mode === "turn") {
-            devTurnDir = -devTurnDir;
-          }
-          this.player.setMode(mode);
-          this.player.animator.setTurnDirection(devTurnDir);
-          if (btnTurn) btnTurn.textContent = devTurnDir > 0 ? "Turn Right (3)" : "Turn Left (3)";
-        } else {
-          this.player.setMode(mode);
-          if (btnTurn) btnTurn.textContent = "Turn (3)";
-        }
-      }
-      btnIdle?.classList.toggle("active", mode === "idle");
-      btnWalk?.classList.toggle("active", mode === "walk");
-      btnTurn?.classList.toggle("active", mode === "turn");
-    };
+    if (btnGipsy) btnGipsy.onclick = () => void this.loadCharacter("gipsy");
+    if (btnObsidian) btnObsidian.onclick = () => void this.loadCharacter("obsidian");
+    if (btnIdle) btnIdle.onclick = () => this.setAnimationTestMode("idle");
+    if (btnWalk) btnWalk.onclick = () => this.setAnimationTestMode("walk");
+    if (btnTurn) btnTurn.onclick = () => this.setAnimationTestMode("turn");
+    if (btnSideWalk) btnSideWalk.onclick = () => this.setAnimationTestMode("sidewalk");
 
-    if (btnIdle) btnIdle.onclick = () => setMode("idle");
-    if (btnWalk) btnWalk.onclick = () => setMode("walk");
-    if (btnTurn) btnTurn.onclick = () => setMode("turn");
+    if (btnGuard) {
+      btnGuard.onclick = () => {
+        this.guardToggled = !this.guardToggled;
+        this.player?.setGuard?.(this.guardToggled);
+        this.syncModeButtons(this.manualLoopMode === "none" ? "idle" : this.manualLoopMode);
+      };
+    }
+
     if (btnPunch) btnPunch.onclick = () => this.player?.triggerAttack();
+    if (btnRangedArm) btnRangedArm.onclick = () => this.toggleRangedSystem();
+    if (btnRanged) btnRanged.onclick = () => this.triggerRangedAction();
+
+    if (btnStrafeLock) {
+      btnStrafeLock.textContent = this.wasdStrafeMode ? "WASD: Strafe" : "WASD: Free";
+      btnStrafeLock.classList.toggle("active", this.wasdStrafeMode);
+      btnStrafeLock.onclick = () => {
+        this.wasdStrafeMode = !this.wasdStrafeMode;
+        btnStrafeLock.textContent = this.wasdStrafeMode ? "WASD: Strafe" : "WASD: Free";
+        btnStrafeLock.classList.toggle("active", this.wasdStrafeMode);
+      };
+    }
+
     if (btnInspector) {
       btnInspector.style.display = "";
       btnInspector.classList.remove("active");
@@ -232,30 +492,36 @@ export class DevSandboxScreen implements IGameScreen {
       this.keysDown.add(code);
       this.keysDown.add(key);
 
-      if (ev.key === "1") setMode("idle");
-      if (ev.key === "2") setMode("walk");
-      if (ev.key === "3") setMode("turn");
+      if (ev.key === "1") this.setAnimationTestMode("idle");
+      if (ev.key === "2") this.setAnimationTestMode("walk");
+      if (ev.key === "3") this.setAnimationTestMode("turn");
+      if (ev.key === "4") this.setAnimationTestMode("sidewalk");
       if (ev.code === "Space") {
         ev.preventDefault();
         this.player?.triggerAttack();
       }
       if (!ev.repeat) {
+        if (code === "keyr" || key === "r") {
+          this.triggerRangedAction();
+        }
         if (code === "keye" || key === "e") {
-          this.player?.togglePlasmaMode();
+          this.toggleRangedSystem();
         }
         const fHeld = this.keysDown.has("keyf") || this.keysDown.has("f");
         const aHeld = this.keysDown.has("keya") || this.keysDown.has("a");
         const dHeld = this.keysDown.has("keyd") || this.keysDown.has("d");
         if (fHeld && (code === "keya" || key === "a")) {
-          this.player?.triggerDodge(-1);
+          this.player?.triggerDodge?.(-1);
         } else if (fHeld && (code === "keyd" || key === "d")) {
-          this.player?.triggerDodge(1);
+          this.player?.triggerDodge?.(1);
         } else if ((code === "keyf" || key === "f") && aHeld !== dHeld) {
-          this.player?.triggerDodge(aHeld ? -1 : 1);
+          this.player?.triggerDodge?.(aHeld ? -1 : 1);
         }
       }
       if (key === "g") {
-        this.player?.setGuard(true);
+        this.guardToggled = true;
+        this.player?.setGuard?.(true);
+        btnGuard?.classList.add("active");
       }
     };
 
@@ -265,23 +531,57 @@ export class DevSandboxScreen implements IGameScreen {
       this.keysDown.delete(code);
       this.keysDown.delete(key);
       if (key === "g") {
-        this.player?.setGuard(false);
+        this.guardToggled = false;
+        this.player?.setGuard?.(false);
+        btnGuard?.classList.remove("active");
       }
+    };
+
+    this.blurHandler = () => {
+      this.keysDown.clear();
+      this.guardToggled = false;
+      this.player?.setGuard?.(false);
+      document.getElementById("btn-guard")?.classList.remove("active");
     };
 
     window.addEventListener("keydown", this.keydownHandler);
     window.addEventListener("keyup", this.keyupHandler);
+    window.addEventListener("blur", this.blurHandler);
   }
 
   public dispose(): void {
     if (this.keydownHandler) window.removeEventListener("keydown", this.keydownHandler);
     if (this.keyupHandler) window.removeEventListener("keyup", this.keyupHandler);
+    if (this.blurHandler) window.removeEventListener("blur", this.blurHandler);
     if (Inspector.IsVisible) Inspector.Hide();
-    const btnInspector = document.getElementById("btn-inspector");
-    if (btnInspector) {
-      btnInspector.onclick = null;
-      btnInspector.classList.remove("active");
+
+    this.setDevUiVisible(false);
+    const title = document.getElementById("jaeger-title");
+    if (title) title.innerHTML = `<span>⚡</span> Gipsy Danger // Mark-3`;
+    const btnPunch = document.getElementById("btn-punch");
+    if (btnPunch) btnPunch.textContent = "Punch (Space)";
+
+    const cleanupIds = [
+      "btn-char-gipsy",
+      "btn-char-obsidian",
+      "btn-idle",
+      "btn-walk",
+      "btn-turn",
+      "btn-sidewalk",
+      "btn-guard",
+      "btn-punch",
+      "btn-ranged-arm",
+      "btn-ranged",
+      "btn-strafe-lock",
+      "btn-inspector",
+    ];
+    for (const id of cleanupIds) {
+      const el = document.getElementById(id);
+      if (el) el.onclick = null;
     }
+    document.getElementById("btn-inspector")?.classList.remove("active");
+    this.player?.dispose?.();
+    this.player = null;
     this.scene.dispose();
   }
 }

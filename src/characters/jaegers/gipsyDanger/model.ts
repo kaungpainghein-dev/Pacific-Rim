@@ -12,7 +12,7 @@ import { GIPSY_WEAPON_MESH_IDS } from "./modelMetaData";
 import { mergeGipsyMeshes } from "./meshMerger";
 import { PlasmaVfx } from "./vfx/plasmaVfx";
 import { getGroundElevation } from "../../../world/cityGrid";
-import type { CharacterMode, ICharacter } from "../../common/types";
+import type { CharacterMode, GroundElevationResolver, ICharacter } from "../../common/types";
 
 export interface GipsyDangerLoadOptions {
   onProgress?: (pct: number) => void;
@@ -207,7 +207,12 @@ export class GipsyDanger implements ICharacter {
    * - Aligned (<= 20°): stride forward at 16 m/s
    * - No keys: idle
    */
-  public move(moveDir: Vector3, deltaTime: number, lockFacingYaw?: number): void {
+  public move(
+    moveDir: Vector3,
+    deltaTime: number,
+    lockFacingYaw?: number,
+    getElevation: GroundElevationResolver = getGroundElevation
+  ): void {
     if (this.animator.isAttacking) return;
 
     // Lateral Tekken sidestep keeps chest squared forward along true perpendicular axis
@@ -221,7 +226,7 @@ export class GipsyDanger implements ICharacter {
       const newX = this.meshes[0].position.x + rightX * latStep;
       const newZ = this.meshes[0].position.z + rightZ * latStep;
 
-      const elevation = getGroundElevation(newX, newZ, this.meshes[0].position.y);
+      const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
       if (!elevation.isBlocked) {
         this.meshes[0].position.x = newX;
         this.meshes[0].position.z = newZ;
@@ -233,7 +238,7 @@ export class GipsyDanger implements ICharacter {
 
     // Anchor locomotion while planted in Armored Forearm Block
     if (this.animator.isGuarding) {
-      const elevation = getGroundElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
+      const elevation = getElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
       this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
       this.animator.stairFactor = elevation.stairFactor;
       return;
@@ -245,7 +250,7 @@ export class GipsyDanger implements ICharacter {
         this.animator.mode = "idle";
       }
 
-      const elevation = getGroundElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
+      const elevation = getElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
       this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
       this.animator.stairFactor = elevation.stairFactor;
       return;
@@ -277,7 +282,7 @@ export class GipsyDanger implements ICharacter {
       const moveScale = this.animator.getSideWalkMoveFactor();
       const newX = this.meshes[0].position.x + dir.x * 14.5 * moveScale * deltaTime;
       const newZ = this.meshes[0].position.z + dir.z * 14.5 * moveScale * deltaTime;
-      const elevation = getGroundElevation(newX, newZ, this.meshes[0].position.y);
+      const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
       if (!elevation.isBlocked) {
         this.meshes[0].position.x = newX;
         this.meshes[0].position.z = newZ;
@@ -309,7 +314,7 @@ export class GipsyDanger implements ICharacter {
       const rootTurnRate = 1.20 * getTurnRootFactor(this.animator.turnTime);
       this.meshes[0].rotation.y += dirSign * Math.min(rootTurnRate * deltaTime, Math.abs(diff));
 
-      const elevation = getGroundElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
+      const elevation = getElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
       this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
       this.animator.stairFactor = elevation.stairFactor;
       return;
@@ -330,7 +335,7 @@ export class GipsyDanger implements ICharacter {
     const newX = this.meshes[0].position.x + forwardX * speed * deltaTime;
     const newZ = this.meshes[0].position.z + forwardZ * speed * deltaTime;
 
-    const elevation = getGroundElevation(newX, newZ, this.meshes[0].position.y);
+    const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
     if (!elevation.isBlocked) {
       this.meshes[0].position.x = newX;
       this.meshes[0].position.z = newZ;
@@ -338,5 +343,15 @@ export class GipsyDanger implements ICharacter {
 
     this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
     this.animator.stairFactor = elevation.stairFactor;
+  }
+
+  public dispose(): void {
+    this.plasmaVfx.dispose();
+    this.plasmaCasterMat?.dispose();
+    this.handLightMat?.dispose();
+    for (const m of this.meshes) {
+      if (!m.isDisposed()) m.dispose(false, true);
+    }
+    this.skeleton.dispose();
   }
 }
