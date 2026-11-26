@@ -46,7 +46,6 @@ export class CityGridManager {
   private meshes: Mesh[] = [];
   private materials: StandardMaterial[] = [];
   private beaconMaterial: StandardMaterial | null = null;
-  private waterMaterial: StandardMaterial | null = null;
   private time: number = 0;
 
   constructor(scene: Scene) {
@@ -58,11 +57,20 @@ export class CityGridManager {
     this.createRoadsAndSidewalks(scene);
     this.createDockContainers(scene);
     this.createWarningBeacons(scene);
+    for (const m of this.meshes) {
+      m.isPickable = false;
+      m.freezeWorldMatrix();
+    }
+    for (const mat of this.materials) {
+      if (mat !== this.beaconMaterial) {
+        mat.freeze();
+      }
+    }
   }
 
   private createSeabed(scene: Scene): void {
-    const seabed = MeshBuilder.CreateGround("harborSeabed", { width: 1200, height: 1200, subdivisions: 2 }, scene);
-    seabed.position.set(0, SEABED_Y, 0);
+    const seabed = MeshBuilder.CreateGround("harborSeabed", { width: 1200, height: 650, subdivisions: 1 }, scene);
+    seabed.position.set(0, SEABED_Y, 280);
 
     const seabedMat = new StandardMaterial("seabedMat", scene);
     seabedMat.diffuseColor = new Color3(0.04, 0.06, 0.09);
@@ -74,7 +82,7 @@ export class CityGridManager {
   }
 
   private createWaterSurface(scene: Scene): void {
-    const water = MeshBuilder.CreateGround("harborWaterSurface", { width: 1200, height: 700, subdivisions: 8 }, scene);
+    const water = MeshBuilder.CreateGround("harborWaterSurface", { width: 1200, height: 700, subdivisions: 1 }, scene);
     water.position.set(0, WATER_SURFACE_Y, 305);
 
     const waterMat = new StandardMaterial("harborWaterMat", scene);
@@ -84,7 +92,6 @@ export class CityGridManager {
     waterMat.alpha = 0.80;
     water.material = waterMat;
 
-    this.waterMaterial = waterMat;
     this.track(water, waterMat);
   }
 
@@ -339,10 +346,6 @@ export class CityGridManager {
       const flash = Math.sin(this.time * 5.0) > 0.2 ? 1.0 : 0.08;
       this.beaconMaterial.emissiveColor.set(flash * 0.95, flash * 0.12, flash * 0.12);
     }
-
-    if (this.waterMaterial) {
-      this.waterMaterial.specularPower = 72 + Math.sin(this.time * 1.8) * 12;
-    }
   }
 
   private track(mesh: Mesh, material: StandardMaterial): void {
@@ -356,6 +359,5 @@ export class CityGridManager {
     this.materials.forEach((mat) => mat.dispose());
     this.materials = [];
     this.beaconMaterial = null;
-    this.waterMaterial = null;
   }
 }

@@ -35,7 +35,6 @@ export class TrafficManager {
   private readonly tmpPos = new Vector3();
   private readonly tmpQuat = new Quaternion();
   private readonly unitScale = new Vector3(1, 1, 1);
-  private uploadTimer = 0;
 
   constructor(scene: Scene) {
     // 1. Car body meshes (Length: 4.6m, Height: 1.4m, Width: 1.9m)
@@ -44,6 +43,7 @@ export class TrafficManager {
       { width: 1.9, height: 1.35, depth: 4.6 },
       scene
     );
+    this.taxiMesh.isPickable = false;
     const taxiMat = new StandardMaterial("taxiMat", scene);
     taxiMat.diffuseColor = new Color3(0.72, 0.14, 0.10); // Hong Kong red taxi
     taxiMat.specularColor = new Color3(0.3, 0.3, 0.3);
@@ -55,6 +55,7 @@ export class TrafficManager {
       { width: 1.9, height: 1.35, depth: 4.6 },
       scene
     );
+    this.sedanMesh.isPickable = false;
     const sedanMat = new StandardMaterial("sedanMat", scene);
     sedanMat.diffuseColor = new Color3(0.14, 0.18, 0.24); // Dark executive sedan
     sedanMat.specularColor = new Color3(0.35, 0.35, 0.4);
@@ -67,6 +68,7 @@ export class TrafficManager {
       { width: 0.35, height: 0.22, depth: 0.15 },
       scene
     );
+    this.headlightMesh.isPickable = false;
     const headlightMat = new StandardMaterial("headlightMat", scene);
     headlightMat.emissiveColor = new Color3(1.0, 0.95, 0.75);
     this.headlightMesh.material = headlightMat;
@@ -77,6 +79,7 @@ export class TrafficManager {
       { width: 0.35, height: 0.18, depth: 0.15 },
       scene
     );
+    this.taillightMesh.isPickable = false;
     const taillightMat = new StandardMaterial("taillightMat", scene);
     taillightMat.emissiveColor = new Color3(0.95, 0.05, 0.05);
     this.taillightMesh.material = taillightMat;
@@ -130,28 +133,21 @@ export class TrafficManager {
     this.headlightMatrices = new Float32Array(this.vehicles.length * 2 * 16);
     this.taillightMatrices = new Float32Array(this.vehicles.length * 2 * 16);
 
-    this.updateBuffers();
-  }
-
-  public update(deltaTime: number): void {
-    for (const v of this.vehicles) {
-      v.x += v.dirX * v.speed * deltaTime;
-      v.z += v.dirZ * v.speed * deltaTime;
-
-      if (v.dirZ > 0 && v.z > v.maxBound) v.z = v.minBound;
-      if (v.dirZ < 0 && v.z < v.minBound) v.z = v.maxBound;
-      if (v.dirX > 0 && v.x > v.maxBound) v.x = v.minBound;
-      if (v.dirX < 0 && v.x < v.minBound) v.x = v.maxBound;
-    }
-
-    this.uploadTimer += deltaTime;
-    if (this.uploadTimer >= 1 / 30) {
-      this.uploadTimer = 0;
-      this.updateBuffers();
+    this.uploadStaticParkedBuffers();
+    this.taxiMesh.freezeWorldMatrix();
+    this.sedanMesh.freezeWorldMatrix();
+    this.headlightMesh.freezeWorldMatrix();
+    this.taillightMesh.freezeWorldMatrix();
+    for (const mat of this.materials) {
+      mat.freeze();
     }
   }
 
-  private updateBuffers(): void {
+  public update(_deltaTime: number): void {
+    // Parked vehicles stay static so thin-instance matrices never re-upload per frame
+  }
+
+  private uploadStaticParkedBuffers(): void {
     let taxiIdx = 0;
     let sedanIdx = 0;
     let lightIdx = 0;
@@ -172,29 +168,24 @@ export class TrafficManager {
       const rightX = Math.cos(v.yaw);
       const rightZ = -Math.sin(v.yaw);
 
-      // 2 Headlights
-      [-0.65, 0.65].forEach((side) => {
+      for (const side of [-0.65, 0.65]) {
+        const lOff = lightIdx * 16;
         this.tmpPos.set(v.x + forwardX * 2.3 + rightX * side, carY - 0.1, v.z + forwardZ * 2.3 + rightZ * side);
         Matrix.ComposeToRef(this.unitScale, this.tmpQuat, this.tmpPos, this.tmpMat);
-        const lOff = lightIdx * 16;
         for (let f = 0; f < 16; f++) this.headlightMatrices[lOff + f] = this.tmpMat.m[f];
-      });
 
-      // 2 Taillights
-      [-0.65, 0.65].forEach((side) => {
-        this.tmpPos.set(v.x - forwardX * 2.3 + rightX * side, carY - 0.05, v.z - forwardZ * 2.3 - rightZ * side);
+        this.tmpPos.set(v.x - forwardX * 2.3 + rightX * side, carY - 0.05, v.z - forwardZ * 2.3 + rightZ * side);
         Matrix.ComposeToRef(this.unitScale, this.tmpQuat, this.tmpPos, this.tmpMat);
-        const lOff = lightIdx * 16;
         for (let f = 0; f < 16; f++) this.taillightMatrices[lOff + f] = this.tmpMat.m[f];
-      });
 
-      lightIdx += 2;
+        lightIdx++;
+      }
     }
 
-    this.taxiMesh.thinInstanceSetBuffer("matrix", this.taxiMatrices, 16);
-    this.sedanMesh.thinInstanceSetBuffer("matrix", this.sedanMatrices, 16);
-    this.headlightMesh.thinInstanceSetBuffer("matrix", this.headlightMatrices, 16);
-    this.taillightMesh.thinInstanceSetBuffer("matrix", this.taillightMatrices, 16);
+    this.taxiMesh.thinInstanceSetBuffer("matrix", this.taxiMatrices, 16, true);
+    this.sedanMesh.thinInstanceSetBuffer("matrix", this.sedanMatrices, 16, true);
+    this.headlightMesh.thinInstanceSetBuffer("matrix", this.headlightMatrices, 16, true);
+    this.taillightMesh.thinInstanceSetBuffer("matrix", this.taillightMatrices, 16, true);
   }
 
   public dispose(): void {

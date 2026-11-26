@@ -45,17 +45,22 @@ export class ObsidianFury implements ICharacter {
   private readonly rootMesh: Mesh;
   private readonly visualOffset: TransformNode;
   private armorLightMask: RawTexture | null = null;
+  private readonly maskReadyPromise: Promise<void>;
+  private readonly tmpMoveDir = new Vector3();
 
   constructor(rootMesh: Mesh, visualOffset: TransformNode, meshes: AbstractMesh[], skeleton: Skeleton) {
     this.rootMesh = rootMesh;
     this.visualOffset = visualOffset;
     this.meshes = meshes;
+    for (const m of this.meshes) {
+      m.isPickable = false;
+    }
     this.skeleton = skeleton;
     this.rig = new ObsidianFuryRig(this.skeleton);
     this.animator = new ObsidianFuryAnimator(this.rig);
     this.rootMesh.computeWorldMatrix(true);
     this.visualOffset.computeWorldMatrix(true);
-    this.tuneArmorReflections();
+    this.maskReadyPromise = this.tuneArmorReflections();
     this.vfx = new ObsidianVfx(this.rootMesh.getScene(), this.rig);
 
     this.animator.onMissileFire = () => {
@@ -68,8 +73,9 @@ export class ObsidianFury implements ICharacter {
    * Gives Obsidian Fury subtle gunmetal armor reflections without chrome washout,
    * and isolates HDR emissive glow strictly to its orange visor, chest vents, and armor lights.
    */
-  private tuneArmorReflections(): void {
+  private tuneArmorReflections(): Promise<void> {
     const tuned = new Set<PBRMaterial>();
+    const maskPromises: Promise<void>[] = [];
     for (const m of this.meshes) {
       const mat = m.material;
       if (!(mat instanceof PBRMaterial) || tuned.has(mat)) continue;
@@ -85,63 +91,93 @@ export class ObsidianFury implements ICharacter {
         mat.roughness = 0.48;
         mat.environmentIntensity = 0.45;
         mat.directIntensity = 0.85;
-        this.applyOrangeVentEmissiveMask(mat);
+        maskPromises.push(this.applyOrangeVentEmissiveMask(mat));
       }
     }
+    return Promise.all(maskPromises).then(() => undefined);
   }
 
-  private applyOrangeVentEmissiveMask(mat: PBRMaterial): void {
+  private applyOrangeVentEmissiveMask(mat: PBRMaterial): Promise<void> {
     const albedo = mat.albedoTexture;
-    if (!albedo) return;
+    if (!albedo) return Promise.resolve();
 
-    const buildMask = (): void => {
-      const { width, height } = albedo.getSize();
-      if (width <= 0 || height <= 0) return;
-
-      void albedo.readPixels()?.then((raw) => {
-        if (!raw || this.rootMesh.isDisposed()) return;
-        const src = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-        if (src.length < width * height * 4) return;
-
-        const mask = new Uint8Array(width * height * 4);
-        for (let i = 0; i < src.length; i += 4) {
-          const r = src[i];
-          const g = src[i + 1];
-          const b = src[i + 2];
-          // Isolate core glowing orange vents/visor/reactor lines while keeping dark armor & trim at 0
-          const orangeExcess = r - b;
-          if (r > 125 && orangeExcess > 65 && g < 210) {
-            const strength = Math.min(1, (orangeExcess - 65) / 100);
-            mask[i] = Math.round(r * strength);
-            mask[i + 1] = Math.round(g * strength * 0.85);
-            mask[i + 2] = Math.round(b * strength * 0.3);
-          }
-          mask[i + 3] = 255;
+    return new Promise<void>((resolve) => {
+      const buildMask = (): void => {
+        const { width, height } = albedo.getSize();
+        if (width <= 0 || height <= 0) {
+          resolve();
+          return;
         }
 
-        const invertY = albedo instanceof Texture ? albedo.invertY : false;
-        const maskTex = RawTexture.CreateRGBATexture(
-          mask,
-          width,
-          height,
-          this.rootMesh.getScene(),
-          false,
-          invertY,
-          Constants.TEXTURE_BILINEAR_SAMPLINGMODE
-        );
-        this.armorLightMask?.dispose();
-        this.armorLightMask = maskTex;
-        mat.emissiveTexture = maskTex;
-        mat.emissiveColor = new Color3(0.95, 0.34, 0.05);
-        mat.emissiveIntensity = 1.25;
-      });
-    };
+        const pixelPromise = albedo.readPixels();
+        if (!pixelPromise) {
+          resolve();
+          return;
+        }
 
-    if (albedo.isReady()) {
-      buildMask();
-    } else if (albedo instanceof Texture) {
-      albedo.onLoadObservable.addOnce(buildMask);
-    }
+        void pixelPromise
+          .then((raw) => {
+            if (!raw || this.rootMesh.isDisposed()) return;
+            const src = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+            if (src.length < width * height * 4) return;
+
+            const step = Math.max(1, Math.ceil(Math.max(width, height) / 512));
+            const outW = Math.max(1, Math.floor(width / step));
+            const outH = Math.max(1, Math.floor(height / step));
+            const mask = new Uint8Array(outW * outH * 4);
+
+            for (let oy = 0; oy < outH; oy++) {
+              const sy = oy * step;
+              for (let ox = 0; ox < outW; ox++) {
+                const sx = ox * step;
+                const si = (sy * width + sx) * 4;
+                const di = (oy * outW + ox) * 4;
+                const r = src[si];
+                const g = src[si + 1];
+                const b = src[si + 2];
+                // Isolate core glowing orange vents/visor/reactor lines while keeping dark armor & trim at 0
+                const orangeExcess = r - b;
+                if (r > 125 && orangeExcess > 65 && g < 210) {
+                  const strength = Math.min(1, (orangeExcess - 65) / 100);
+                  mask[di] = Math.round(r * strength);
+                  mask[di + 1] = Math.round(g * strength * 0.85);
+                  mask[di + 2] = Math.round(b * strength * 0.3);
+                }
+                mask[di + 3] = 255;
+              }
+            }
+
+            const invertY = albedo instanceof Texture ? albedo.invertY : false;
+            const maskTex = RawTexture.CreateRGBATexture(
+              mask,
+              outW,
+              outH,
+              this.rootMesh.getScene(),
+              true,
+              invertY,
+              Constants.TEXTURE_TRILINEAR_SAMPLINGMODE
+            );
+            this.armorLightMask?.dispose();
+            this.armorLightMask = maskTex;
+            mat.emissiveTexture = maskTex;
+            mat.emissiveColor = new Color3(0.95, 0.34, 0.05);
+            mat.emissiveIntensity = 1.25;
+          })
+          .finally(resolve);
+      };
+
+      if (albedo.isReady()) {
+        buildMask();
+      } else if (albedo instanceof Texture) {
+        albedo.onLoadObservable.addOnce(buildMask);
+      } else {
+        resolve();
+      }
+    });
+  }
+
+  public waitForReady(): Promise<void> {
+    return this.maskReadyPromise;
   }
 
   public static async load(
@@ -180,8 +216,17 @@ export class ObsidianFury implements ICharacter {
       m.alwaysSelectAsActiveMesh = true;
     }
 
+    const skeleton = result.skeletons[0];
+    // Store 87 bone matrices in a float texture instead of 352 vertex uniform vectors
+    skeleton.useTextureToStoreBoneMatrices = true;
+
     const orderedMeshes: AbstractMesh[] = [rootMesh, ...childMeshes];
-    return new ObsidianFury(rootMesh, visualOffset, orderedMeshes, result.skeletons[0]);
+    return new ObsidianFury(rootMesh, visualOffset, orderedMeshes, skeleton);
+  }
+
+  public getGlowMeshes(): Mesh[] {
+    // Limit GlowLayer to Obsidian VFX glows so the 87-bone skinned body doesn't render twice per frame
+    return this.vfx.getGlowMeshes();
   }
 
   public update(deltaTime: number): void {
@@ -305,7 +350,7 @@ export class ObsidianFury implements ICharacter {
       const yawDiff = Math.atan2(Math.sin(lockFacingYaw - rootYaw), Math.cos(lockFacingYaw - rootYaw));
       this.rootMesh.rotation.y += yawDiff * Math.min(1, deltaTime * 9.0);
 
-      const dir = moveDir.normalizeToNew();
+      const dir = this.tmpMoveDir.copyFrom(moveDir).normalize();
       const fwdDot = dir.x * (-Math.sin(lockFacingYaw)) + dir.z * (-Math.cos(lockFacingYaw));
       const rightDot = dir.x * (-Math.cos(lockFacingYaw)) + dir.z * Math.sin(lockFacingYaw);
 

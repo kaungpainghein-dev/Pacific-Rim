@@ -53,6 +53,7 @@ export class ObsidianVfx {
   private readonly missiles: IActiveMissile[] = [];
 
   private readonly tmpQuat = new Quaternion();
+  private readonly tmpDir = new Vector3();
 
   constructor(scene: Scene, rig: ObsidianFuryRig) {
     this.rig = rig;
@@ -118,6 +119,7 @@ export class ObsidianVfx {
       const localFwd = Vector3.TransformNormal(Vector3.Forward(), inv).normalize();
       disc.rotationQuaternion = Quaternion.FromUnitVectorsToRef(Vector3.Up(), localFwd, new Quaternion());
       disc.alwaysSelectAsActiveMesh = true;
+      disc.isPickable = false;
       this.barrelGlows.push(disc);
     });
 
@@ -136,6 +138,7 @@ export class ObsidianVfx {
       );
       body.material = this.missileBodyMat;
       body.alwaysSelectAsActiveMesh = true;
+      body.isPickable = false;
       body.setEnabled(false);
 
       const glow = MeshBuilder.CreateSphere(`obsidianMissileGlow_${i}`, { diameter: 1.8, segments: 8 }, scene);
@@ -143,12 +146,14 @@ export class ObsidianVfx {
       glow.parent = body;
       glow.position.y = -2.4;
       glow.alwaysSelectAsActiveMesh = true;
+      glow.isPickable = false;
 
       const trails: Mesh[] = [];
       for (let t = 0; t < TRAIL_PER_MISSILE; t++) {
         const puff = MeshBuilder.CreateSphere(`obsidianMissileTrail_${i}_${t}`, { diameter: 2.4, segments: 6 }, scene);
         puff.material = this.trailMat;
         puff.alwaysSelectAsActiveMesh = true;
+        puff.isPickable = false;
         puff.setEnabled(false);
         trails.push(puff);
       }
@@ -260,8 +265,8 @@ export class ObsidianVfx {
         m.velocity.z * deltaTime
       );
 
-      const dir = m.velocity.normalizeToNew();
-      Quaternion.FromUnitVectorsToRef(Vector3.Up(), dir, this.tmpQuat);
+      this.tmpDir.copyFrom(m.velocity).normalize();
+      Quaternion.FromUnitVectorsToRef(Vector3.Up(), this.tmpDir, this.tmpQuat);
       m.body.rotationQuaternion?.copyFrom(this.tmpQuat);
 
       m.trailTimer += deltaTime;
@@ -286,6 +291,14 @@ export class ObsidianVfx {
         for (const puff of m.trails) puff.setEnabled(false);
       }
     }
+  }
+
+  public getGlowMeshes(): Mesh[] {
+    const meshes: Mesh[] = [...this.barrelGlows];
+    for (const m of this.missiles) {
+      meshes.push(m.glow, ...m.trails);
+    }
+    return meshes;
   }
 
   public dispose(): void {

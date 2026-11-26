@@ -13,7 +13,12 @@ class PacificRimApp {
 
   constructor() {
     this.canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
-    this.engine = new Engine(this.canvas, false, { preserveDrawingBuffer: false, stencil: true });
+    this.engine = new Engine(this.canvas, false, {
+      alpha: false,
+      preserveDrawingBuffer: false,
+      stencil: false,
+      powerPreference: "high-performance",
+    });
 
     this.initUI();
     this.initHotkeys();

@@ -51,7 +51,11 @@ export class ObsidianFuryRig {
   private restRotations: Map<Bone, Quaternion> = new Map();
   private snapshotRotations: Map<Bone, Quaternion> = new Map();
   private snapshotPelvisZ: number = 0;
-  private blendTempQuat: Quaternion = new Quaternion();
+  private readonly blendTempQuat: Quaternion = new Quaternion();
+  private readonly tmpDeltaQuat: Quaternion = new Quaternion();
+  private readonly tmpFinalQuat: Quaternion = new Quaternion();
+  private readonly tmpLiftQuat: Quaternion = new Quaternion();
+  private readonly tmpFlareQuat: Quaternion = new Quaternion();
   private readonly fingerBindings: Record<
     "left" | "right",
     Array<{ bone: Bone; dy: number; dz: number }>
@@ -165,14 +169,15 @@ export class ObsidianFuryRig {
     const restRot = this.restRotations.get(bone);
     if (!restRot) return;
 
-    const deltaQuat = Quaternion.FromEulerAngles(deltaX, deltaY, deltaZ);
-    const finalQuat = restRot.multiply(deltaQuat);
+    Quaternion.FromEulerAnglesToRef(deltaX, deltaY, deltaZ, this.tmpDeltaQuat);
+    restRot.multiplyToRef(this.tmpDeltaQuat, this.tmpFinalQuat);
 
     const node = this.getNode(bone);
     if (node) {
-      node.rotationQuaternion = finalQuat;
+      if (!node.rotationQuaternion) node.rotationQuaternion = new Quaternion();
+      node.rotationQuaternion.copyFrom(this.tmpFinalQuat);
     } else {
-      bone.setRotationQuaternion(finalQuat);
+      bone.setRotationQuaternion(this.tmpFinalQuat);
     }
   }
 
@@ -257,16 +262,19 @@ export class ObsidianFuryRig {
 
     const sweepAxisX = side === "left" ? -horizSweepLeft : horizSweepLeft;
     const flareAxisY = side === "left" ? -outFlare : outFlare;
-    const qSweep = Quaternion.RotationAxis(Vector3.Right(), sweepAxisX);
-    const qLift = Quaternion.RotationAxis(Vector3.Forward(), -forwardLift);
-    const qFlare = Quaternion.RotationAxis(Vector3.Up(), flareAxisY);
-    const finalQuat = restRot.multiply(qSweep).multiply(qLift).multiply(qFlare);
+    Quaternion.RotationAxisToRef(Vector3.Right(), sweepAxisX, this.tmpDeltaQuat);
+    Quaternion.RotationAxisToRef(Vector3.Forward(), -forwardLift, this.tmpLiftQuat);
+    Quaternion.RotationAxisToRef(Vector3.Up(), flareAxisY, this.tmpFlareQuat);
+    restRot.multiplyToRef(this.tmpDeltaQuat, this.tmpFinalQuat);
+    this.tmpFinalQuat.multiplyToRef(this.tmpLiftQuat, this.tmpFinalQuat);
+    this.tmpFinalQuat.multiplyToRef(this.tmpFlareQuat, this.tmpFinalQuat);
 
     const node = this.getNode(bone);
     if (node) {
-      node.rotationQuaternion = finalQuat;
+      if (!node.rotationQuaternion) node.rotationQuaternion = new Quaternion();
+      node.rotationQuaternion.copyFrom(this.tmpFinalQuat);
     } else {
-      bone.setRotationQuaternion(finalQuat);
+      bone.setRotationQuaternion(this.tmpFinalQuat);
     }
   }
 
@@ -281,13 +289,14 @@ export class ObsidianFuryRig {
     const restRot = this.restRotations.get(bone);
     if (!restRot) return;
 
-    const targetQuat = restRot.multiply(Quaternion.FromEulerAngles(deltaX, deltaY, deltaZ));
+    Quaternion.FromEulerAnglesToRef(deltaX, deltaY, deltaZ, this.tmpDeltaQuat);
+    restRot.multiplyToRef(this.tmpDeltaQuat, this.tmpFinalQuat);
     const node = this.getNode(bone);
     const curr = node ? node.rotationQuaternion : bone.getRotationQuaternion();
     if (!curr) return;
 
     const t = Math.max(0, Math.min(1, weight));
-    Quaternion.SlerpToRef(curr, targetQuat, t, this.blendTempQuat);
+    Quaternion.SlerpToRef(curr, this.tmpFinalQuat, t, this.blendTempQuat);
     if (node) {
       node.rotationQuaternion?.copyFrom(this.blendTempQuat);
     } else {

@@ -85,6 +85,10 @@ export class SkylineManager {
     this.highRise.material = this.material;
 
     this.buildInstances();
+    this.lowRise.freezeWorldMatrix();
+    this.midRise.freezeWorldMatrix();
+    this.highRise.freezeWorldMatrix();
+    this.material.freeze();
   }
 
   private buildInstances(): void {

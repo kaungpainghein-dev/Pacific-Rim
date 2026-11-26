@@ -7,6 +7,10 @@ import { WaterRippleManager } from "./waterRipples";
 import { SkylineManager } from "./skyline";
 import { TrafficManager } from "./traffic";
 
+function yieldFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
 /**
  * Split-Level Hong Kong Harbor Arena Environment Host
  */
@@ -16,11 +20,47 @@ export class HarborWorld implements IWorldEnvironment {
   private skyline: SkylineManager;
   private traffic: TrafficManager;
 
-  constructor(scene: Scene) {
-    this.cityGrid = new CityGridManager(scene);
-    this.ripples = new WaterRippleManager(scene);
-    this.skyline = new SkylineManager(scene);
-    this.traffic = new TrafficManager(scene);
+  constructor(
+    sceneOrParts:
+      | Scene
+      | {
+          cityGrid: CityGridManager;
+          ripples: WaterRippleManager;
+          skyline: SkylineManager;
+          traffic: TrafficManager;
+        }
+  ) {
+    if ("cityGrid" in sceneOrParts) {
+      this.cityGrid = sceneOrParts.cityGrid;
+      this.ripples = sceneOrParts.ripples;
+      this.skyline = sceneOrParts.skyline;
+      this.traffic = sceneOrParts.traffic;
+    } else {
+      this.cityGrid = new CityGridManager(sceneOrParts);
+      this.ripples = new WaterRippleManager(sceneOrParts);
+      this.skyline = new SkylineManager(sceneOrParts);
+      this.traffic = new TrafficManager(sceneOrParts);
+    }
+  }
+
+  /**
+   * Builds world subsystems across separate animation frames so initial arena entry stays responsive.
+   */
+  public static async createAsync(scene: Scene, onStage?: (stage: string) => void): Promise<HarborWorld> {
+    onStage?.("Harbor grid");
+    const cityGrid = new CityGridManager(scene);
+    await yieldFrame();
+
+    onStage?.("Skyline towers");
+    const skyline = new SkylineManager(scene);
+    const ripples = new WaterRippleManager(scene);
+    await yieldFrame();
+
+    onStage?.("City streets");
+    const traffic = new TrafficManager(scene);
+    await yieldFrame();
+
+    return new HarborWorld({ cityGrid, ripples, skyline, traffic });
   }
 
   public triggerWaterRipple(worldPos: Vector3, intensity: number = 1.0): void {

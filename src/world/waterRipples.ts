@@ -31,11 +31,12 @@ export class WaterRippleManager {
     for (let i = 0; i < 6; i++) {
       const ring = MeshBuilder.CreateTorus(
         `waterRipple_${i}`,
-        { diameter: 1.0, thickness: 0.06, tessellation: 48 },
+        { diameter: 1.0, thickness: 0.06, tessellation: 24 },
         scene
       );
       ring.position.set(0, WATER_SURFACE_Y + 0.05, 0);
       ring.material = this.material;
+      ring.isPickable = false;
       ring.setEnabled(false);
 
       this.ripplePool.push({

@@ -70,6 +70,8 @@ export class GipsyDangerRig {
   private snapshotRotations: Map<Bone, Quaternion> = new Map();
   private snapshotPelvisY: number = 0;
   private blendTempQuat: Quaternion = new Quaternion();
+  private readonly tmpDeltaQuat: Quaternion = new Quaternion();
+  private readonly tmpFinalQuat: Quaternion = new Quaternion();
 
   constructor(skeleton: Skeleton) {
     this.skeleton = skeleton;
@@ -192,14 +194,15 @@ export class GipsyDangerRig {
     const restRot = this.restRotations.get(bone);
     if (!restRot) return;
 
-    const deltaQuat = Quaternion.FromEulerAngles(deltaPitch, deltaYaw, deltaRoll);
-    const finalQuat = restRot.multiply(deltaQuat);
+    Quaternion.FromEulerAnglesToRef(deltaPitch, deltaYaw, deltaRoll, this.tmpDeltaQuat);
+    restRot.multiplyToRef(this.tmpDeltaQuat, this.tmpFinalQuat);
 
     const node = this.getNode(bone);
     if (node) {
-      node.rotationQuaternion = finalQuat;
+      if (!node.rotationQuaternion) node.rotationQuaternion = new Quaternion();
+      node.rotationQuaternion.copyFrom(this.tmpFinalQuat);
     } else {
-      bone.setRotationQuaternion(finalQuat);
+      bone.setRotationQuaternion(this.tmpFinalQuat);
     }
   }
 
@@ -217,13 +220,14 @@ export class GipsyDangerRig {
     const restRot = this.restRotations.get(bone);
     if (!restRot) return;
 
-    const targetQuat = restRot.multiply(Quaternion.FromEulerAngles(deltaPitch, deltaYaw, deltaRoll));
+    Quaternion.FromEulerAnglesToRef(deltaPitch, deltaYaw, deltaRoll, this.tmpDeltaQuat);
+    restRot.multiplyToRef(this.tmpDeltaQuat, this.tmpFinalQuat);
     const node = this.getNode(bone);
     const curr = node ? node.rotationQuaternion : bone.getRotationQuaternion();
     if (!curr) return;
 
     const t = Math.max(0, Math.min(1, weight));
-    Quaternion.SlerpToRef(curr, targetQuat, t, this.blendTempQuat);
+    Quaternion.SlerpToRef(curr, this.tmpFinalQuat, t, this.blendTempQuat);
     if (node) {
       node.rotationQuaternion?.copyFrom(this.blendTempQuat);
     } else {

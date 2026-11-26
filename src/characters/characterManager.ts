@@ -1,4 +1,5 @@
 import type { Scene } from "@babylonjs/core/scene";
+import type { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 import { Vector3 } from "@babylonjs/core/Maths/math";
 import type { GroundElevationResolver, ICharacter } from "./common/types";
 import { GipsyDanger } from "./jaegers/gipsyDanger/model";
@@ -161,6 +162,8 @@ export class CharacterManager {
 
   private keysDown = new Set<string>();
   private hadMoveInput = false;
+  private glowLayer: GlowLayer | null = null;
+  private readonly tmpMoveDir = new Vector3();
   private inputOptions?: ICharacterInputOptions;
   private keydownHandler?: (ev: KeyboardEvent) => void;
   private keyupHandler?: (ev: KeyboardEvent) => void;
@@ -186,9 +189,7 @@ export class CharacterManager {
         this.player = null;
       }
       this.activeId = id;
-      const def = CHARACTER_REGISTRY[id];
-      const loaded = await def.load(this.scene, onProgress);
-      def.attachEvents(loaded, hooks);
+      const loaded = await this.spawnNpc(id, hooks, onProgress);
       this.player = loaded;
       this.hadMoveInput = false;
       this.inputOptions?.onStateChange?.();
@@ -196,6 +197,34 @@ export class CharacterManager {
     } finally {
       this.isLoading = false;
     }
+  }
+
+  public setGlowLayer(glow: GlowLayer | null): void {
+    this.glowLayer = glow;
+    if (this.player) this.registerGlowMeshes(this.player);
+  }
+
+  private registerGlowMeshes(character: ICharacter): void {
+    if (!this.glowLayer || !character.getGlowMeshes) return;
+    for (const mesh of character.getGlowMeshes()) {
+      this.glowLayer.addIncludedOnlyMesh(mesh);
+    }
+  }
+
+  /**
+   * Loads any registered character via the central registry without replacing the active player.
+   */
+  public async spawnNpc(
+    id: CharacterId,
+    hooks: ICharacterEventHooks = {},
+    onProgress?: (pct: number) => void
+  ): Promise<ICharacter> {
+    const def = CHARACTER_REGISTRY[id];
+    const loaded = await def.load(this.scene, onProgress);
+    await loaded.waitForReady?.();
+    def.attachEvents(loaded, hooks);
+    this.registerGlowMeshes(loaded);
+    return loaded;
   }
 
   public attachInput(options: ICharacterInputOptions): void {
@@ -306,7 +335,7 @@ export class CharacterManager {
   ): boolean {
     if (!this.player) return false;
 
-    const moveDir = new Vector3(0, 0, 0);
+    const moveDir = this.tmpMoveDir.set(0, 0, 0);
     if (this.keysDown.has("keyw") || this.keysDown.has("w") || this.keysDown.has("arrowup")) {
       moveDir.addInPlace(camForward);
     }

@@ -43,6 +43,8 @@ export class DevSandboxScreen implements IGameScreen {
     this.canvas = canvas;
     this.updateFps = createFpsDetector(this.engine);
     this.scene = new Scene(this.engine);
+    this.scene.skipPointerMovePicking = true;
+    this.scene.doNotHandleCursors = true;
     this.characterManager = new CharacterManager(this.scene);
     this.scene.clearColor = new Color4(0.05, 0.07, 0.12, 1.0);
   }
@@ -150,10 +152,12 @@ export class DevSandboxScreen implements IGameScreen {
     rimLight.diffuse = new Color3(0.3, 0.6, 1.0);
 
     const glow = new GlowLayer("plasmaGlow", this.scene, {
-      mainTextureFixedSize: 256,
-      blurKernelSize: 20,
+      mainTextureFixedSize: 128,
+      blurKernelSize: 12,
     });
     glow.intensity = 1.45;
+    glow.setExcludedByDefault(true);
+    this.characterManager.setGlowLayer(glow);
   }
 
   private initEnvironment(): void {

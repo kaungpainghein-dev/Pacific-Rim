@@ -29,6 +29,7 @@ const boltTaper = (i: number): number => {
 
 function markActiveAlways(mesh: Mesh): void {
   mesh.alwaysSelectAsActiveMesh = true;
+  mesh.isPickable = false;
 }
 
 function makeHdrGlowMat(
@@ -53,10 +54,16 @@ function makeHdrGlowMat(
 
 function buildInitialBoltPath(index: number): Vector3[] {
   const pts: Vector3[] = [];
-  const angle = (index / HAND_BOLT_COUNT) * Math.PI * 2;
+  const baseAngle = (index / HAND_BOLT_COUNT) * Math.PI * 2;
+  const thetaSpan = (index % 2 === 0 ? 1 : -1) * 0.72;
+  const r0 = 2.65 + (index % 2) * 0.25;
+  const r1 = 3.25 + (index % 3) * 0.25;
   for (let s = 0; s < HAND_BOLT_POINTS; s++) {
     const t = s / (HAND_BOLT_POINTS - 1);
-    pts.push(new Vector3(Math.cos(angle) * 2.6, -2.0 - t * 3.5, Math.sin(angle) * 2.6));
+    const env = s === 0 || s === HAND_BOLT_POINTS - 1 ? 0 : Math.sin(t * Math.PI);
+    const theta = baseAngle + thetaSpan * t + Math.sin(s * 2.4 + index) * 0.16 * env;
+    const r = r0 + (r1 - r0) * t + (s % 2 === 0 ? 0.42 : -0.10) * env;
+    pts.push(new Vector3(Math.cos(theta) * r, -0.3 - t * 4.4, Math.sin(theta) * r));
   }
   return pts;
 }
@@ -75,6 +82,8 @@ export class PlasmaVfx {
   private readonly barrelTopGlow: Mesh;
   private readonly barrelTopMat: StandardMaterial;
   private readonly coreOrb: Mesh;
+  private readonly coreHalo: Mesh;
+  private readonly coreHaloMat: StandardMaterial;
   private readonly coreMat: StandardMaterial;
   private readonly barrelRimCircle: Mesh;
   private readonly innerRing: Mesh;
@@ -86,7 +95,6 @@ export class PlasmaVfx {
   private readonly forearmAnchor: TransformNode;
 
   private readonly boltMat: StandardMaterial;
-  private readonly handBoltPaths: Vector3[][];
   private readonly handBolts: Mesh[];
   private boltRefreshTimer: number = 0;
 
@@ -116,7 +124,7 @@ export class PlasmaVfx {
     this.barrelTopMat = makeHdrGlowMat("plasmaBarrelTopMat", scene, RING_CYAN_HDR, 0.92, Constants.ALPHA_ADD);
     this.barrelTopGlow = MeshBuilder.CreateCylinder(
       "plasmaBarrelTopGlow",
-      { height: 0.36, diameter: 2.65, tessellation: 28 },
+      { height: 0.36, diameter: 2.65, tessellation: 18 },
       scene
     );
     // Sit proud of the emitter face so the barrel top always glows beam-cyan unobstructed
@@ -126,17 +134,25 @@ export class PlasmaVfx {
     markActiveAlways(this.barrelTopGlow);
     this.barrelTopGlow.setEnabled(false);
 
-    this.coreOrb = MeshBuilder.CreateSphere("plasmaMuzzleCore", { diameter: 1.25, segments: 16 }, scene);
+    this.coreOrb = MeshBuilder.CreateSphere("plasmaMuzzleCore", { diameter: 1.25, segments: 10 }, scene);
     this.coreOrb.position.y = 0.20;
     this.coreOrb.material = this.coreMat;
     this.coreOrb.parent = this.muzzleAnchor;
     markActiveAlways(this.coreOrb);
     this.coreOrb.setEnabled(false);
 
+    this.coreHaloMat = makeHdrGlowMat("plasmaCoreHaloMat", scene, BEAM_CYAN_HDR, 0.34, Constants.ALPHA_ADD);
+    this.coreHalo = MeshBuilder.CreateSphere("plasmaMuzzleHalo", { diameter: 2.8, segments: 8 }, scene);
+    this.coreHalo.position.y = 0.20;
+    this.coreHalo.material = this.coreHaloMat;
+    this.coreHalo.parent = this.muzzleAnchor;
+    markActiveAlways(this.coreHalo);
+    this.coreHalo.setEnabled(false);
+
     this.ringMat = makeHdrGlowMat("plasmaRingMat", scene, RING_CYAN_HDR, 0.92, Constants.ALPHA_ADD);
     this.barrelRimCircle = MeshBuilder.CreateTorus(
       "plasmaBarrelRimCircle",
-      { diameter: 3.8, thickness: 0.28, tessellation: 36 },
+      { diameter: 3.8, thickness: 0.28, tessellation: 24 },
       scene
     );
     this.barrelRimCircle.position.y = 0.10; // Flush right around the barrel top
@@ -147,7 +163,7 @@ export class PlasmaVfx {
 
     this.innerRing = MeshBuilder.CreateTorus(
       "plasmaInnerEmitterRing",
-      { diameter: 2.45, thickness: 0.18, tessellation: 32 },
+      { diameter: 2.45, thickness: 0.18, tessellation: 20 },
       scene
     );
     this.innerRing.position.y = 0.16;
@@ -177,14 +193,11 @@ export class PlasmaVfx {
     // 2. Crisp 3D HDR jagged electric-blue lightning bolts crackling AROUND THE HAND & CLAWS
     // ALPHA_COMBINE keeps bolts saturated electric blue instead of adding over lit armor highlights into white
     this.boltMat = makeHdrGlowMat("plasmaHandLightningMat", scene, LIGHTNING_HDR, 0.94, Constants.ALPHA_ADD);
-    this.handBoltPaths = [];
     this.handBolts = [];
     for (let i = 0; i < HAND_BOLT_COUNT; i++) {
-      const path = buildInitialBoltPath(i);
-      this.handBoltPaths.push(path);
       const bolt = CreateTube(
         `plasmaHandBolt_${i}`,
-        { path, radius: 0.085, radiusFunction: boltTaper, tessellation: 6, updatable: true },
+        { path: buildInitialBoltPath(i), radius: 0.085, radiusFunction: boltTaper, tessellation: 6 },
         scene
       );
       bolt.material = this.boltMat;
@@ -198,7 +211,7 @@ export class PlasmaVfx {
     this.beamCoreMat = makeHdrGlowMat("plasmaBeamCoreMat", scene, CORE_HDR, 0.94, Constants.ALPHA_ADD);
     this.beamCore = MeshBuilder.CreateCylinder(
       "plasmaBeamCore",
-      { height: BEAM_LENGTH, diameterBottom: 1.0, diameterTop: 1.5, tessellation: 16 },
+      { height: BEAM_LENGTH, diameterBottom: 1.0, diameterTop: 1.5, tessellation: 10 },
       scene
     );
     this.beamCore.position.y = BEAM_LENGTH * 0.5;
@@ -207,10 +220,10 @@ export class PlasmaVfx {
     markActiveAlways(this.beamCore);
     this.beamCore.setEnabled(false);
 
-    this.beamHaloMat = makeHdrGlowMat("plasmaBeamHaloMat", scene, BEAM_CYAN_HDR, 0.65);
+    this.beamHaloMat = makeHdrGlowMat("plasmaBeamHaloMat", scene, BEAM_CYAN_HDR, 0.78);
     this.beamHalo = MeshBuilder.CreateCylinder(
       "plasmaBeamHalo",
-      { height: BEAM_LENGTH, diameterBottom: 1.9, diameterTop: 3.4, tessellation: 16 },
+      { height: BEAM_LENGTH, diameterBottom: 1.9, diameterTop: 3.4, tessellation: 10 },
       scene
     );
     this.beamHalo.position.y = BEAM_LENGTH * 0.5;
@@ -243,7 +256,7 @@ export class PlasmaVfx {
     this.beamArcB.setEnabled(false);
 
     this.shockMat = makeHdrGlowMat("plasmaShockMat", scene, BEAM_CYAN_HDR, 0.95);
-    this.shockRing = MeshBuilder.CreateTorus("plasmaShockRing", { diameter: 1.0, thickness: 0.14, tessellation: 32 }, scene);
+    this.shockRing = MeshBuilder.CreateTorus("plasmaShockRing", { diameter: 1.0, thickness: 0.14, tessellation: 20 }, scene);
     this.shockRing.material = this.shockMat;
     this.shockRing.parent = this.beamAnchor;
     markActiveAlways(this.shockRing);
@@ -281,12 +294,10 @@ export class PlasmaVfx {
   }
 
   /**
-   * Loops jagged 3D lightning bolt paths continuously around the hand, claws, and wrist cuff (-Y)
-   * as long as the barrel remains open.
+   * Flickers and snaps static jagged lightning tubes around the hand/claws without rebuilding geometry buffers.
    */
   private regenerateHandLightning(chargeLevel: number): void {
     const activeCount = Math.max(3, Math.round(3 + chargeLevel * (HAND_BOLT_COUNT - 3)));
-    const jitter = 0.42 + chargeLevel * 0.38;
     for (let i = 0; i < HAND_BOLT_COUNT; i++) {
       const bolt = this.handBolts[i];
       if (i >= activeCount) {
@@ -294,33 +305,9 @@ export class PlasmaVfx {
         continue;
       }
       bolt.setEnabled(true);
-      const path = this.handBoltPaths[i];
-      const theta0 = (i / activeCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.65;
-      const thetaSpan = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 0.55);
-      // Stay cleanly outside the hand/claws/cuff silhouette (r >= 2.6) without clipping inside the mesh
-      const y0 = 0.05 - Math.random() * 1.1;
-      const y1 = y0 - (2.8 + Math.random() * 2.4);
-      const r0 = 2.6 + Math.random() * 0.7;
-      const r1 = 3.0 + Math.random() * 1.1;
-
-      for (let s = 0; s < HAND_BOLT_POINTS; s++) {
-        const t = s / (HAND_BOLT_POINTS - 1);
-        const theta = theta0 + thetaSpan * t;
-        const r = r0 + (r1 - r0) * t;
-        // Keep y strictly monotonic so Path3D tangents never fold back and pinch CreateTube
-        const y = y0 + (y1 - y0) * t;
-        const env = s === 0 || s === HAND_BOLT_POINTS - 1 ? 0 : Math.sin(t * Math.PI);
-        // Outward-biased radial kink + mild angular wander keeps arcs jagged without pinching inward
-        const jr = Math.random() * jitter * env;
-        const jTheta = (Math.random() - 0.5) * 0.24 * env;
-        path[s].set(
-          Math.cos(theta + jTheta) * (r + jr),
-          y,
-          Math.sin(theta + jTheta) * (r + jr)
-        );
-      }
-      CreateTube(`plasmaHandBolt_${i}`, { path, radius: 0.085, radiusFunction: boltTaper, tessellation: 6, instance: bolt });
-      bolt.refreshBoundingInfo(true);
+      bolt.rotation.y = Math.random() * Math.PI * 2;
+      const radialScale = 0.90 + Math.random() * 0.25;
+      bolt.scaling.set(radialScale, 0.85 + Math.random() * 0.35, radialScale);
     }
   }
 
@@ -352,6 +339,7 @@ export class PlasmaVfx {
     const isBeaming = this.beamTimer > 0;
     this.barrelTopGlow.setEnabled(isOpen);
     this.coreOrb.setEnabled(isOpen);
+    this.coreHalo.setEnabled(isOpen);
     this.barrelRimCircle.setEnabled(isOpen);
     this.innerRing.setEnabled(isOpen);
 
@@ -372,6 +360,7 @@ export class PlasmaVfx {
       );
       const orbScale = (0.65 + effectiveCharge * 0.65) * flicker;
       this.coreOrb.scaling.set(orbScale, orbScale, orbScale);
+      this.coreHalo.scaling.set(orbScale, orbScale, orbScale);
       const capScale = Math.min(1, plasmaWeight / 0.25);
       this.barrelTopGlow.scaling.set(capScale, capScale, capScale);
 
@@ -460,6 +449,19 @@ export class PlasmaVfx {
     }
   }
 
+  public getGlowMeshes(): Mesh[] {
+    return [
+      this.barrelTopGlow,
+      this.coreOrb,
+      this.barrelRimCircle,
+      this.innerRing,
+      ...this.forearmVents,
+      ...this.handBolts,
+      this.beamCore,
+      this.shockRing,
+    ];
+  }
+
   public dispose(): void {
     for (const bolt of this.handBolts) {
       bolt.dispose();
@@ -467,6 +469,8 @@ export class PlasmaVfx {
     this.boltMat.dispose();
     this.barrelTopGlow.dispose();
     this.coreOrb.dispose();
+    this.coreHalo.dispose();
+    this.coreHaloMat.dispose();
     this.barrelRimCircle.dispose();
     this.innerRing.dispose();
     this.beamCore.dispose();

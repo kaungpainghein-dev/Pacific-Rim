@@ -1,16 +1,22 @@
 import { Scene } from "@babylonjs/core/scene";
 import type { Engine } from "@babylonjs/core/Engines/engine";
-import { Vector3, Color3, Color4, Matrix } from "@babylonjs/core/Maths/math";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { Vector3, Color3, Color4, Matrix, Viewport } from "@babylonjs/core/Maths/math";
 import { Scalar } from "@babylonjs/core/Maths/math.scalar";
+import type { Observer } from "@babylonjs/core/Misc/observable";
 import { Ray } from "@babylonjs/core/Culling/ray";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
-import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 
 import { CharacterManager, type CharacterId } from "../characters/characterManager";
-import { createHarborWorld, HarborWorld } from "../world/harborWorld";
+import { JaegerBotController } from "../ai/jaegerBot";
+import { HarborWorld } from "../world/harborWorld";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
+
+function yieldFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
 
 // Delay (seconds) after shoulder-aim weapon opens before shifting camera to right shoulder
 const AIM_CAMERA_DELAY = 0.15;
@@ -23,6 +29,7 @@ export class GameArenaScreen implements IGameScreen {
   private canvas: HTMLCanvasElement;
   private camera!: ArcRotateCamera;
   private readonly characterManager: CharacterManager;
+  private enemyBot: JaegerBotController | null = null;
   private world: HarborWorld | null = null;
 
   // Camera trauma shake & delayed over-the-shoulder aim camera state
@@ -36,10 +43,21 @@ export class GameArenaScreen implements IGameScreen {
   private savedBetaBeforeAim: number = Math.PI / 2.5;
   private preferredRadius: number = 140;
   private cameraOccluded: boolean = false;
+  private springBlocked: boolean = false;
+  private springRayTimer: number = 0;
   private readonly springRay: Ray = new Ray(Vector3.Zero(), Vector3.Forward(), 200);
   private readonly tmpMuzzlePos: Vector3 = new Vector3();
   private readonly tmpMuzzleDir: Vector3 = new Vector3();
   private readonly tmpMuzzleTarget: Vector3 = new Vector3();
+  private readonly tmpCamRight: Vector3 = new Vector3();
+  private readonly tmpCamForward: Vector3 = new Vector3();
+  private readonly tmpAimDir: Vector3 = new Vector3();
+  private readonly tmpAimTarget: Vector3 = new Vector3();
+  private readonly tmpProjected: Vector3 = new Vector3();
+  private readonly tmpViewport: Viewport = new Viewport(0, 0, 1, 1);
+  private readonly forwardUnit: Vector3 = new Vector3(0, 0, 1);
+  private reticleEl: HTMLElement | null = null;
+  private resizeObserver: Observer<AbstractEngine> | null = null;
   private readonly updateFps: (deltaTime: number) => void;
 
   constructor(engine: Engine, canvas: HTMLCanvasElement) {
@@ -47,6 +65,11 @@ export class GameArenaScreen implements IGameScreen {
     this.canvas = canvas;
     this.updateFps = createFpsDetector(this.engine);
     this.scene = new Scene(this.engine);
+    this.scene.skipPointerMovePicking = true;
+    this.scene.doNotHandleCursors = true;
+    this.reticleEl = document.getElementById("plasma-reticle");
+    this.syncViewportSize();
+    this.resizeObserver = this.engine.onResizeObservable.add(() => this.syncViewportSize());
     this.characterManager = new CharacterManager(this.scene);
 
     // Dark Pacific storm night palette
@@ -61,7 +84,12 @@ export class GameArenaScreen implements IGameScreen {
   public async init(): Promise<void> {
     this.initCamera();
     this.initLighting();
-    this.world = createHarborWorld(this.scene);
+    await yieldFrame();
+
+    const badge = document.getElementById("status-badge");
+    this.world = await HarborWorld.createAsync(this.scene, (stage) => {
+      if (badge) badge.textContent = `Deploying ${stage}...`;
+    });
 
     const charParam = new URLSearchParams(window.location.search).get("char");
     const initialChar: CharacterId = charParam === "obsidian" ? "obsidian" : "gipsy";
@@ -78,7 +106,7 @@ export class GameArenaScreen implements IGameScreen {
     const player = this.characterManager.player;
     if (player) {
       const camRight = this.getCameraRight();
-      const camForward = new Vector3(-camRight.z, 0, camRight.x);
+      const camForward = this.tmpCamForward.set(-camRight.z, 0, camRight.x);
 
       // Over-the-shoulder aim camera activates only if active character provides precision aim
       const aimState = player.getAimCameraState?.();
@@ -134,15 +162,19 @@ export class GameArenaScreen implements IGameScreen {
         player.position.z + camRight.z * shoulderRight
       );
 
-      const aimDir = this.camera.getDirection(Vector3.Forward());
+      this.camera.getDirectionToRef(this.forwardUnit, this.tmpAimDir);
       if (this.aimCameraBlend > 0.05 && aimState && player.setAimAngles) {
-        const aimTarget = this.baseCameraTarget.add(aimDir.scale(220));
+        this.tmpAimTarget.copyFrom(this.baseCameraTarget).addInPlaceFromFloats(
+          this.tmpAimDir.x * 220,
+          this.tmpAimDir.y * 220,
+          this.tmpAimDir.z * 220
+        );
         const charYaw = player.rotation.y;
         const jointRight = aimState.shoulderJointRight ?? 14;
         const jointUp = aimState.shoulderJointUp ?? 62;
-        const dx = aimTarget.x - (player.position.x + -Math.cos(charYaw) * jointRight);
-        const dy = aimTarget.y - (player.position.y + jointUp);
-        const dz = aimTarget.z - (player.position.z + Math.sin(charYaw) * jointRight);
+        const dx = this.tmpAimTarget.x - (player.position.x + -Math.cos(charYaw) * jointRight);
+        const dy = this.tmpAimTarget.y - (player.position.y + jointUp);
+        const dz = this.tmpAimTarget.z - (player.position.z + Math.sin(charYaw) * jointRight);
         const aimPitch = -Math.atan2(dy, Math.max(1, Math.hypot(dx, dz)));
         const targetFlatYaw = Math.atan2(-dx, -dz);
         const yawError = Math.atan2(Math.sin(targetFlatYaw - charYaw), Math.cos(targetFlatYaw - charYaw));
@@ -152,47 +184,60 @@ export class GameArenaScreen implements IGameScreen {
       }
 
       this.characterManager.update(deltaTime);
+      this.enemyBot?.update(deltaTime, player);
 
       // Screen-space reticle tracks muzzle aim ray while over-the-shoulder aim is engaged
-      const reticle = document.getElementById("plasma-reticle");
+      const reticle = this.reticleEl;
       if (reticle) {
         if (this.aimCameraBlend > 0.7 && player.getRangedMuzzleRay?.(this.tmpMuzzlePos, this.tmpMuzzleDir)) {
-          this.tmpMuzzleTarget.copyFrom(this.tmpMuzzlePos).addInPlace(this.tmpMuzzleDir.scale(220));
-          const viewport = this.camera.viewport.toGlobal(this.canvas.clientWidth, this.canvas.clientHeight);
-          const projected = Vector3.Project(
+          this.tmpMuzzleTarget.copyFrom(this.tmpMuzzlePos).addInPlaceFromFloats(
+            this.tmpMuzzleDir.x * 220,
+            this.tmpMuzzleDir.y * 220,
+            this.tmpMuzzleDir.z * 220
+          );
+          Vector3.ProjectToRef(
             this.tmpMuzzleTarget,
             Matrix.IdentityReadOnly,
             this.scene.getTransformMatrix(),
-            viewport
+            this.tmpViewport,
+            this.tmpProjected
           );
-          if (projected.z >= 0 && projected.z <= 1) {
-            reticle.style.left = `${projected.x}px`;
-            reticle.style.top = `${projected.y}px`;
-            reticle.style.display = "block";
-          } else {
+          if (this.tmpProjected.z >= 0 && this.tmpProjected.z <= 1) {
+            reticle.style.transform = `translate3d(${this.tmpProjected.x.toFixed(1)}px, ${this.tmpProjected.y.toFixed(1)}px, 0)`;
+            if (reticle.style.display !== "block") reticle.style.display = "block";
+          } else if (reticle.style.display !== "none") {
             reticle.style.display = "none";
           }
-        } else {
+        } else if (reticle.style.display !== "none") {
           reticle.style.display = "none";
         }
       }
 
-      // Spring-arm check: pull camera in front of any skyscraper blocking the view
+      // Throttled spring-arm check (~16 Hz) against skyscraper meshes
+      this.springRayTimer -= deltaTime;
       const buildingMeshes = this.world?.getBuildingMeshes();
-      if (buildingMeshes && buildingMeshes.length > 0) {
+      if (this.springRayTimer <= 0 && buildingMeshes && buildingMeshes.length > 0) {
+        this.springRayTimer = 0.06;
         this.springRay.origin.copyFrom(this.baseCameraTarget);
-        this.springRay.direction.copyFrom(aimDir).scaleInPlace(-1);
+        this.springRay.direction.copyFrom(this.tmpAimDir).scaleInPlace(-1);
         this.springRay.length = this.preferredRadius + 3;
-        const hit = this.scene.pickWithRay(this.springRay, (m) => buildingMeshes.includes(m as any));
+        const hit = this.scene.pickWithRay(
+          this.springRay,
+          (m) => m === buildingMeshes[0] || m === buildingMeshes[1] || m === buildingMeshes[2]
+        );
         if (hit?.hit && hit.distance < this.preferredRadius) {
           this.camera.radius = Math.max(this.camera.lowerRadiusLimit ?? 24, hit.distance - 3);
           this.cameraOccluded = true;
-        } else if (this.cameraOccluded) {
-          this.camera.radius = Scalar.Lerp(this.camera.radius, this.preferredRadius, Math.min(1, deltaTime * 8.0));
-          if (Math.abs(this.camera.radius - this.preferredRadius) < 0.5) {
-            this.camera.radius = this.preferredRadius;
-            this.cameraOccluded = false;
-          }
+          this.springBlocked = true;
+        } else {
+          this.springBlocked = false;
+        }
+      }
+      if (this.cameraOccluded && !this.springBlocked) {
+        this.camera.radius = Scalar.Lerp(this.camera.radius, this.preferredRadius, Math.min(1, deltaTime * 8.0));
+        if (Math.abs(this.camera.radius - this.preferredRadius) < 0.5) {
+          this.camera.radius = this.preferredRadius;
+          this.cameraOccluded = false;
         }
       }
     }
@@ -210,15 +255,20 @@ export class GameArenaScreen implements IGameScreen {
     }
   }
 
+  private syncViewportSize(): void {
+    this.tmpViewport.width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    this.tmpViewport.height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+  }
+
   private getCameraRight(): Vector3 {
-    const camForward = this.camera.target.subtract(this.camera.position);
-    camForward.y = 0;
-    if (camForward.lengthSquared() < 0.0001) {
-      camForward.set(0, 0, 1);
+    this.camera.target.subtractToRef(this.camera.position, this.tmpCamForward);
+    this.tmpCamForward.y = 0;
+    if (this.tmpCamForward.lengthSquared() < 0.0001) {
+      this.tmpCamForward.set(0, 0, 1);
     } else {
-      camForward.normalize();
+      this.tmpCamForward.normalize();
     }
-    return new Vector3(camForward.z, 0, -camForward.x);
+    return this.tmpCamRight.set(this.tmpCamForward.z, 0, -this.tmpCamForward.x);
   }
 
   private initCamera(): void {
@@ -236,25 +286,14 @@ export class GameArenaScreen implements IGameScreen {
     this.scene.environmentIntensity = 0.45;
 
     const ambientLight = new HemisphericLight("arenaAmbient", new Vector3(0, 1, 0), this.scene);
-    ambientLight.intensity = 0.35;
-    ambientLight.diffuse = new Color3(0.28, 0.45, 0.75);
-    ambientLight.groundColor = new Color3(0.03, 0.05, 0.10);
-
-    const harborFill = new DirectionalLight("harborFill", new Vector3(0.4, 0.2, -0.6).normalize(), this.scene);
-    harborFill.position = new Vector3(-100, 20, 100);
-    harborFill.intensity = 0.55;
-    harborFill.diffuse = new Color3(0.25, 0.45, 0.70);
+    ambientLight.intensity = 0.55;
+    ambientLight.diffuse = new Color3(0.32, 0.50, 0.78);
+    ambientLight.groundColor = new Color3(0.08, 0.13, 0.22);
 
     const moonLight = new DirectionalLight("moonLight", new Vector3(-0.5, -1, 0.7).normalize(), this.scene);
     moonLight.position = new Vector3(100, 200, -100);
     moonLight.intensity = 1.25;
     moonLight.diffuse = new Color3(0.60, 0.78, 0.98);
-
-    const glow = new GlowLayer("plasmaGlow", this.scene, {
-      mainTextureFixedSize: 256,
-      blurKernelSize: 20,
-    });
-    glow.intensity = 1.15;
   }
 
   public async loadPlayer(charId: CharacterId = "gipsy"): Promise<void> {
@@ -279,6 +318,11 @@ export class GameArenaScreen implements IGameScreen {
     if (badge) badge.textContent = `Deploying ${defLabel}...`;
 
     try {
+      if (this.enemyBot) {
+        this.enemyBot.bot.dispose?.();
+        this.enemyBot = null;
+      }
+
       await this.characterManager.loadCharacter(
         charId,
         {
@@ -299,11 +343,39 @@ export class GameArenaScreen implements IGameScreen {
           },
         },
         (pct) => {
-          if (badge) badge.textContent = `Deploying ${pct}%`;
+          if (badge) badge.textContent = `Deploying ${defLabel} ${pct}%`;
         }
       );
+      await yieldFrame();
+
+      // Spawn opposing AI Jaeger bot on the Hong Kong Harbor central avenue
+      const botId: CharacterId = charId === "gipsy" ? "obsidian" : "gipsy";
+      const botLabel = botId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
+      if (badge) badge.textContent = `Deploying ${botLabel}...`;
+      const botChar = await this.characterManager.spawnNpc(botId, {
+        onFootstep: (footPos) => {
+          this.world?.triggerWaterRipple(footPos, 0.85);
+          const p = this.characterManager.player;
+          if (p && Vector3.DistanceSquared(footPos, p.position) < 140 * 140) {
+            this.cameraTrauma = Math.min(1.2, this.cameraTrauma + 0.22);
+          }
+        },
+        onMeleeImpact: (shockwavePos, strength) => {
+          this.world?.triggerWaterRipple(shockwavePos, strength * 0.8);
+          const p = this.characterManager.player;
+          if (p && Vector3.DistanceSquared(shockwavePos, p.position) < 150 * 150) {
+            this.cameraTrauma = Math.min(1.8, this.cameraTrauma + 0.55);
+          }
+        },
+      });
+      botChar.position.set(0, 14, -220);
+      botChar.rotation.y = Math.PI;
+      this.enemyBot = new JaegerBotController(botChar);
 
       this.camera.setTarget(this.baseCameraTarget.clone());
+      if (badge) badge.textContent = "Compiling shaders...";
+      await yieldFrame();
+      await this.scene.whenReadyAsync();
       const def = this.characterManager.activeDefinition;
 
       const title = document.getElementById("jaeger-title");
@@ -319,7 +391,7 @@ export class GameArenaScreen implements IGameScreen {
       if (stats) {
         stats.innerHTML = `
           Mode: <b style="color: #38bdf8;">Battle Arena</b> | Zone: <b>Hong Kong Harbor</b><br/>
-          Combatant: <b>${def.displayName}</b> (${def.subtitle})<br/>
+          Player: <b>${def.displayName}</b> vs Bot: <b style="color: #f97316;">${botLabel}</b><br/>
           Status: <b>${def.arenaStatus}</b>
         `;
       }
@@ -372,11 +444,19 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   public dispose(): void {
-    const reticle = document.getElementById("plasma-reticle");
+    if (this.resizeObserver) {
+      this.engine.onResizeObservable.remove(this.resizeObserver);
+      this.resizeObserver = null;
+    }
+    const reticle = this.reticleEl ?? document.getElementById("plasma-reticle");
     if (reticle) reticle.style.display = "none";
     for (const id of ["btn-char-gipsy", "btn-char-obsidian", "btn-idle", "btn-walk", "btn-turn", "btn-punch"]) {
       const el = document.getElementById(id);
       if (el) el.onclick = null;
+    }
+    if (this.enemyBot) {
+      this.enemyBot.bot.dispose?.();
+      this.enemyBot = null;
     }
     this.characterManager.dispose();
     if (this.world) {

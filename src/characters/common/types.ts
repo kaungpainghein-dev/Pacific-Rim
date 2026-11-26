@@ -1,4 +1,5 @@
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Skeleton } from "@babylonjs/core/Bones/skeleton";
 import type { Vector3 } from "@babylonjs/core/Maths/math";
 
@@ -71,5 +72,7 @@ export interface ICharacter {
   getAimCameraState?(): IAimCameraState | null;
   setAimAngles?(blend: number, pitchOffset: number, yawOffset: number): void;
   getRangedMuzzleRay?(outPos: Vector3, outDir: Vector3): boolean;
+  getGlowMeshes?(): Mesh[];
+  waitForReady?(): Promise<void>;
   dispose?(): void;
 }
