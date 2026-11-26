@@ -275,8 +275,8 @@ export class GipsyDanger implements ICharacter {
       }
 
       const moveScale = this.animator.getSideWalkMoveFactor();
-      const newX = this.meshes[0].position.x + dir.x * 12.0 * moveScale * deltaTime;
-      const newZ = this.meshes[0].position.z + dir.z * 12.0 * moveScale * deltaTime;
+      const newX = this.meshes[0].position.x + dir.x * 14.5 * moveScale * deltaTime;
+      const newZ = this.meshes[0].position.z + dir.z * 14.5 * moveScale * deltaTime;
       const elevation = getGroundElevation(newX, newZ, this.meshes[0].position.y);
       if (!elevation.isBlocked) {
         this.meshes[0].position.x = newX;
@@ -322,7 +322,7 @@ export class GipsyDanger implements ICharacter {
       this.animator.mode = "walk";
     }
 
-    const speed = 16.0;
+    const speed = 19.5;
     const yaw = this.meshes[0].rotation.y;
     const forwardX = -Math.sin(yaw);
     const forwardZ = -Math.cos(yaw);
