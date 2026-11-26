@@ -3,6 +3,7 @@ import type { ICharacterAnimator, CharacterMode } from "../../common/types";
 
 import { evaluateIdle } from "./animations/idle";
 import { evaluateWalk } from "./animations/walk";
+import { evaluateRun } from "./animations/run";
 import { evaluateSideWalk, getSideWalkRootFactor } from "./animations/sideWalk";
 import { evaluatePunch } from "./animations/punch";
 import { evaluateGuard } from "./animations/guard";
@@ -43,6 +44,11 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
           this.lastFootStepPhase = 0.25;
         }
         this.walkRampTime = 0;
+      } else if (newMode === "run") {
+        // Start from grounded heel-strike phase (norm 0.25) and ramp stride amplitude smoothly
+        this.walkTime = (Math.PI * 0.5) / 3.55;
+        this.lastFootStepPhase = 0.25;
+        this.walkRampTime = 0;
       }
       if (newMode !== "turn") {
         this.turnTime = 0;
@@ -58,6 +64,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   // Punch animation state
   private punchProgress: number = 0; // 0 to 1
   private isPunching: boolean = false;
+  private isPunchFromGuard: boolean = false;
   private punchImpactTriggered: boolean = false;
   public plasmaAimBlend: number = 0;
   public plasmaAimPitch: number = 0;
@@ -102,6 +109,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
 
   // Combat Mode switch: false = Fist Mode, true = Plasma Cannon Mode
   private _isPlasmaMode: boolean = false;
+  public isRunMode: boolean = false;
   public plasmaWeight: number = 0;
   public plasmaChargeLevel: number = 0;
   private isFiringPlasma: boolean = false;
@@ -178,6 +186,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
       this.isDodgingState = false;
       this.dodgeProgress = 0;
       this.isPunching = true;
+      this.isPunchFromGuard = fromGuard;
       // Start partway into wind-up from guard so arms coil directly instead of dropping to idle first
       this.punchProgress = fromGuard ? 0.22 : 0;
       this.punchImpactTriggered = false;
@@ -193,6 +202,18 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
       this.beginTransition(0.40);
     }
     return this._isPlasmaMode;
+  }
+
+  public toggleRunMode(): boolean {
+    this.isRunMode = !this.isRunMode;
+    if (!this.isPunching && !this.isFiringPlasma && !this.isDodgingState && !this.isGuarding) {
+      if (this._mode === "walk" && this.isRunMode) {
+        this.mode = "run";
+      } else if (this._mode === "run" && !this.isRunMode) {
+        this.mode = "walk";
+      }
+    }
+    return this.isRunMode;
   }
 
   public triggerDodge(dir: -1 | 1): void {
@@ -234,7 +255,8 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
 
     // 2. Active action progress (Attack & Dodge)
     if (this.isPunching) {
-      this.punchProgress += deltaTime * 0.40;
+      const punchRate = this.isPunchFromGuard ? 0.40 : 0.54;
+      this.punchProgress += deltaTime * punchRate;
       if (this.punchProgress >= 1) {
         this.beginTransition(this.isGuarding ? 0.50 : 0.25);
         this.punchProgress = 0;
@@ -325,6 +347,19 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
             this.onFootstepImpact,
             this.stairFactor,
             walkAmp
+          );
+          break;
+        }
+        case "run": {
+          this.walkTime += deltaTime;
+          this.walkRampTime = Math.min(0.45, this.walkRampTime + deltaTime);
+          const runAmp = Math.sin((this.walkRampTime / 0.45) * Math.PI * 0.5);
+          this.lastFootStepPhase = evaluateRun(
+            this.rig,
+            this.walkTime,
+            this.lastFootStepPhase,
+            this.onFootstepImpact,
+            runAmp
           );
           break;
         }

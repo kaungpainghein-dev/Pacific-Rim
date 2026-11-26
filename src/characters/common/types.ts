@@ -3,7 +3,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Skeleton } from "@babylonjs/core/Bones/skeleton";
 import type { Vector3 } from "@babylonjs/core/Maths/math";
 
-export type CharacterMode = "idle" | "walk" | "punch" | "guard" | "turn" | "dodge";
+export type CharacterMode = "idle" | "walk" | "run" | "punch" | "guard" | "turn" | "dodge";
 
 export interface ICharacterGroundElevation {
   y: number;
@@ -51,6 +51,7 @@ export interface ICharacter {
   mode: CharacterMode;
   isPlasmaMode?: boolean;
   isMissileMode?: boolean;
+  isRunMode?: boolean;
   readonly isAttacking?: boolean;
   readonly isGuarding?: boolean;
   readonly isDodging?: boolean;
@@ -67,6 +68,7 @@ export interface ICharacter {
   triggerDodge?(dir: -1 | 1): void;
   togglePlasmaMode?(): boolean;
   toggleMissileMode?(): boolean;
+  toggleRunMode?(): boolean;
   setMode?(mode: CharacterMode): void;
   getFootWorldPosition?(foot: "left" | "right"): Vector3 | null;
   getAimCameraState?(): IAimCameraState | null;

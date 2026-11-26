@@ -182,6 +182,14 @@ export class GipsyDanger implements ICharacter {
     return this.animator.togglePlasmaMode();
   }
 
+  public toggleRunMode(): boolean {
+    return this.animator.toggleRunMode();
+  }
+
+  public get isRunMode(): boolean {
+    return this.animator.isRunMode;
+  }
+
   public setPlasmaAim(blend: number, pitchOffset: number, yawOffset: number): void {
     this.animator.plasmaAimBlend = blend;
     this.animator.plasmaAimPitch = pitchOffset;
@@ -349,10 +357,11 @@ export class GipsyDanger implements ICharacter {
     const rootYaw = this.meshes[0].rotation.y;
     const diff = Math.atan2(Math.sin(targetYaw - rootYaw), Math.cos(targetYaw - rootYaw));
 
-    // When already walking, allow dynamic curving (up to ~70° / 1.2 rad) without halting translation.
+    // When already walking/running, allow dynamic curving (up to ~70° / 1.2 rad) without halting translation.
     // Hard pivot stomp triggers on sharp turns (> 70°) or when starting/pivoting from a stop (> 20°).
-    const isWalking = this.animator.mode === "walk";
-    const turnThreshold = isWalking ? 1.2 : 0.35;
+    const moveMode: CharacterMode = this.animator.isRunMode ? "run" : "walk";
+    const isMoving = this.animator.mode === "walk" || this.animator.mode === "run";
+    const turnThreshold = isMoving ? 1.2 : 0.35;
 
     if (Math.abs(diff) > turnThreshold) {
       // 180° reversal bias: if nearly opposite (~PI), consistently turn Clockwise (+1) so right leg lifts first
@@ -370,14 +379,14 @@ export class GipsyDanger implements ICharacter {
       return;
     }
 
-    // 3. Aligned or active curving: Walk forward and smoothly steer heading toward target
-    const steerSpeed = isWalking ? 2.5 : 8.0;
+    // 3. Aligned or active curving: Walk or Run forward and smoothly steer heading toward target
+    const steerSpeed = isMoving ? 2.5 : 8.0;
     this.meshes[0].rotation.y += Math.sign(diff) * Math.min(Math.abs(diff), deltaTime * steerSpeed);
-    if (this.animator.mode !== "walk") {
-      this.animator.mode = "walk";
+    if (this.animator.mode !== moveMode) {
+      this.animator.mode = moveMode;
     }
 
-    const speed = 19.5;
+    const speed = moveMode === "run" ? 34.0 : 19.5;
     const yaw = this.meshes[0].rotation.y;
     const forwardX = -Math.sin(yaw);
     const forwardZ = -Math.cos(yaw);

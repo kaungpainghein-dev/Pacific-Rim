@@ -32,7 +32,7 @@ export class DevSandboxScreen implements IGameScreen {
   private readonly updateFps: (deltaTime: number) => void;
 
   // Sandbox animation test & WASD control state
-  private manualLoopMode: "none" | "walk" | "turn" | "sidewalk" = "none";
+  private manualLoopMode: "none" | "walk" | "run" | "turn" | "sidewalk" = "none";
   private devTurnDir: number = 1;
   private devSideWalkDir: -1 | 1 = 1;
   private guardToggled: boolean = false;
@@ -80,6 +80,9 @@ export class DevSandboxScreen implements IGameScreen {
         if (this.manualLoopMode === "walk") {
           player.animator.setStrafeDirection?.(0);
           if (player.mode !== "walk") player.setMode?.("walk");
+        } else if (this.manualLoopMode === "run") {
+          player.animator.setStrafeDirection?.(0);
+          if (player.mode !== "run") player.setMode?.("run");
         } else if (this.manualLoopMode === "sidewalk") {
           const yaw = player.rotation.y;
           const rightX = -Math.cos(yaw) * this.devSideWalkDir;
@@ -248,9 +251,10 @@ export class DevSandboxScreen implements IGameScreen {
     }
   }
 
-  private setAnimationTestMode(mode: "idle" | "walk" | "turn" | "sidewalk"): void {
+  private setAnimationTestMode(mode: "idle" | "walk" | "run" | "turn" | "sidewalk"): void {
     const player = this.characterManager.player;
     if (!player) return;
+    if (mode === "run" && this.characterManager.activeId !== "gipsy") return;
     this.guardToggled = false;
     player.setGuard?.(false);
 
@@ -265,6 +269,10 @@ export class DevSandboxScreen implements IGameScreen {
       this.manualLoopMode = "sidewalk";
       player.animator.setStrafeDirection?.(this.devSideWalkDir);
       player.setMode?.("walk");
+    } else if (mode === "run") {
+      this.manualLoopMode = "run";
+      player.animator.setStrafeDirection?.(0);
+      player.setMode?.("run");
     } else if (mode === "walk") {
       this.manualLoopMode = "walk";
       player.animator.setStrafeDirection?.(0);
@@ -300,17 +308,25 @@ export class DevSandboxScreen implements IGameScreen {
 
     const btnRanged = document.getElementById("btn-ranged");
     if (btnRanged) btnRanged.textContent = def.controls.fireLabel;
+
+    const btnRun = document.getElementById("btn-run") as HTMLButtonElement | null;
+    if (btnRun) {
+      btnRun.disabled = charId !== "gipsy";
+      btnRun.style.opacity = charId === "gipsy" ? "" : "0.45";
+    }
   }
 
-  private syncModeButtons(active: "idle" | "walk" | "turn" | "sidewalk"): void {
+  private syncModeButtons(active: "idle" | "walk" | "run" | "turn" | "sidewalk"): void {
     const btnIdle = document.getElementById("btn-idle");
     const btnWalk = document.getElementById("btn-walk");
+    const btnRun = document.getElementById("btn-run");
     const btnTurn = document.getElementById("btn-turn");
     const btnSideWalk = document.getElementById("btn-sidewalk");
     const btnGuard = document.getElementById("btn-guard");
 
     btnIdle?.classList.toggle("active", active === "idle" && !this.guardToggled);
     btnWalk?.classList.toggle("active", active === "walk" && !this.guardToggled);
+    btnRun?.classList.toggle("active", active === "run" && !this.guardToggled);
     btnTurn?.classList.toggle("active", active === "turn" && !this.guardToggled);
     btnSideWalk?.classList.toggle("active", active === "sidewalk" && !this.guardToggled);
     btnGuard?.classList.toggle("active", this.guardToggled);
@@ -336,6 +352,7 @@ export class DevSandboxScreen implements IGameScreen {
     const btnObsidian = document.getElementById("btn-char-obsidian");
     const btnIdle = document.getElementById("btn-idle");
     const btnWalk = document.getElementById("btn-walk");
+    const btnRun = document.getElementById("btn-run");
     const btnTurn = document.getElementById("btn-turn");
     const btnSideWalk = document.getElementById("btn-sidewalk");
     const btnGuard = document.getElementById("btn-guard");
@@ -349,6 +366,7 @@ export class DevSandboxScreen implements IGameScreen {
     if (btnObsidian) btnObsidian.onclick = () => void this.loadCharacter("obsidian");
     if (btnIdle) btnIdle.onclick = () => this.setAnimationTestMode("idle");
     if (btnWalk) btnWalk.onclick = () => this.setAnimationTestMode("walk");
+    if (btnRun) btnRun.onclick = () => this.setAnimationTestMode("run");
     if (btnTurn) btnTurn.onclick = () => this.setAnimationTestMode("turn");
     if (btnSideWalk) btnSideWalk.onclick = () => this.setAnimationTestMode("sidewalk");
 
@@ -400,6 +418,7 @@ export class DevSandboxScreen implements IGameScreen {
         if (ev.key === "2") this.setAnimationTestMode("walk");
         if (ev.key === "3") this.setAnimationTestMode("turn");
         if (ev.key === "4") this.setAnimationTestMode("sidewalk");
+        if (ev.key === "5") this.setAnimationTestMode("run");
       },
     });
   }
@@ -418,6 +437,7 @@ export class DevSandboxScreen implements IGameScreen {
       "btn-char-obsidian",
       "btn-idle",
       "btn-walk",
+      "btn-run",
       "btn-turn",
       "btn-sidewalk",
       "btn-guard",

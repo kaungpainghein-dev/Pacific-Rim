@@ -272,7 +272,8 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   private initCamera(): void {
-    this.camera = new ArcRotateCamera("arenaCamera", -Math.PI / 2, Math.PI / 2.5, 140, new Vector3(0, 38, 0), this.scene);
+    // alpha = +PI/2 places camera on ocean side (+Z) looking toward the city (-Z) behind the player
+    this.camera = new ArcRotateCamera("arenaCamera", Math.PI / 2, Math.PI / 2.5, 140, new Vector3(0, 38, 0), this.scene);
     this.camera.attachControl(this.canvas, true);
     this.camera.inputs.removeByType("ArcRotateCameraKeyboardMoveInput");
     this.camera.lowerRadiusLimit = 24;
@@ -323,7 +324,7 @@ export class GameArenaScreen implements IGameScreen {
         this.enemyBot = null;
       }
 
-      await this.characterManager.loadCharacter(
+      const player = await this.characterManager.loadCharacter(
         charId,
         {
           onFootstep: (footPos) => {
@@ -346,6 +347,8 @@ export class GameArenaScreen implements IGameScreen {
           if (badge) badge.textContent = `Deploying ${defLabel} ${pct}%`;
         }
       );
+      player.position.set(0, 0, 0);
+      player.rotation.y = 0;
       await yieldFrame();
 
       // Spawn opposing AI Jaeger bot on the Hong Kong Harbor central avenue
@@ -372,6 +375,8 @@ export class GameArenaScreen implements IGameScreen {
       botChar.rotation.y = Math.PI;
       this.enemyBot = new JaegerBotController(botChar);
 
+      this.camera.alpha = Math.PI / 2;
+      this.camera.beta = Math.PI / 2.5;
       this.camera.setTarget(this.baseCameraTarget.clone());
       if (badge) badge.textContent = "Compiling shaders...";
       await yieldFrame();
@@ -439,6 +444,13 @@ export class GameArenaScreen implements IGameScreen {
         if (ev.key === "1") setMode("idle");
         if (ev.key === "2") setMode("walk");
         if (ev.key === "3") setMode("turn");
+        if ((ev.code.toLowerCase() === "keyq" || ev.key.toLowerCase() === "q") && !ev.repeat) {
+          const running = this.characterManager.player?.toggleRunMode?.();
+          if (running !== undefined) {
+            const badge = document.getElementById("status-badge");
+            if (badge) badge.textContent = running ? "SPRINT MODE (Q)" : "COMBAT READY";
+          }
+        }
       },
     });
   }
