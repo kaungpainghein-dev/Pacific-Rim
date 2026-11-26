@@ -322,8 +322,6 @@ export class DevSandboxScreen implements IGameScreen {
   }
 
   private setDevUiVisible(visible: boolean): void {
-    const charBar = document.getElementById("dev-char-bar");
-    if (charBar) charBar.style.display = visible ? "flex" : "none";
     document.querySelectorAll<HTMLElement>(".dev-only").forEach((el) => {
       el.style.display = visible ? "" : "none";
     });

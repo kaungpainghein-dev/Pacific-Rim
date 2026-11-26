@@ -258,9 +258,23 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   public async loadPlayer(charId: CharacterId = "gipsy"): Promise<void> {
+    if (this.characterManager.isLoading) return;
+
     const badge = document.getElementById("status-badge");
     const stats = document.getElementById("model-stats");
     const defLabel = charId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
+
+    document.getElementById("btn-char-gipsy")?.classList.toggle("active", charId === "gipsy");
+    document.getElementById("btn-char-obsidian")?.classList.toggle("active", charId === "obsidian");
+
+    // Reset shoulder-aim camera state when switching characters
+    this.aimDelayTimer = 0;
+    this.aimCameraBlend = 0;
+    this.aimCameraEngaged = false;
+    this.camera.lowerBetaLimit = 0.05;
+    this.camera.upperBetaLimit = Math.PI - 0.05;
+    const reticle = document.getElementById("plasma-reticle");
+    if (reticle) reticle.style.display = "none";
 
     if (badge) badge.textContent = `Deploying ${defLabel}...`;
 
@@ -320,6 +334,8 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   private initInputs(): void {
+    const btnGipsy = document.getElementById("btn-char-gipsy");
+    const btnObsidian = document.getElementById("btn-char-obsidian");
     const btnIdle = document.getElementById("btn-idle");
     const btnWalk = document.getElementById("btn-walk");
     const btnTurn = document.getElementById("btn-turn");
@@ -338,6 +354,8 @@ export class GameArenaScreen implements IGameScreen {
       }
     };
 
+    if (btnGipsy) btnGipsy.onclick = () => void this.loadPlayer("gipsy");
+    if (btnObsidian) btnObsidian.onclick = () => void this.loadPlayer("obsidian");
     if (btnIdle) btnIdle.onclick = () => setMode("idle");
     if (btnWalk) btnWalk.onclick = () => setMode("walk");
     if (btnTurn) btnTurn.onclick = () => setMode("turn");
@@ -356,6 +374,10 @@ export class GameArenaScreen implements IGameScreen {
   public dispose(): void {
     const reticle = document.getElementById("plasma-reticle");
     if (reticle) reticle.style.display = "none";
+    for (const id of ["btn-char-gipsy", "btn-char-obsidian", "btn-idle", "btn-walk", "btn-turn", "btn-punch"]) {
+      const el = document.getElementById(id);
+      if (el) el.onclick = null;
+    }
     this.characterManager.dispose();
     if (this.world) {
       this.world.dispose();

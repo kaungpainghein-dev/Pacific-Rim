@@ -9,7 +9,7 @@ import type { ObsidianFuryRig } from "../rig";
 
 const MISSILE_POOL_SIZE = 4;
 const MISSILE_LIFETIME = 1.4;
-const MISSILE_SPEED = 145;
+const MISSILE_SPEED = 175;
 const TRAIL_PER_MISSILE = 4;
 
 interface IActiveMissile {
@@ -42,6 +42,10 @@ function makeGlowMat(name: string, scene: Scene, color: Color3, alpha: number = 
 export class ObsidianVfx {
   private readonly rig: ObsidianFuryRig;
   private readonly muzzleAnchors: TransformNode[] = [];
+  private readonly barrelGlows: Mesh[] = [];
+  private readonly barrelGlowMat: StandardMaterial;
+  private pulseTime: number = 0;
+  private fireSurge: number = 0;
 
   private readonly missileBodyMat: StandardMaterial;
   private readonly missileGlowMat: StandardMaterial;
@@ -73,6 +77,48 @@ export class ObsidianVfx {
       anchor.parent = parent;
       anchor.position.copyFrom(Vector3.TransformCoordinates(spec.worldRest, inv));
       this.muzzleAnchors.push(anchor);
+    });
+
+    // 12 recessed orange glow cores (6 Left + 6 Right) inside the shoulder missile barrels
+    this.barrelGlowMat = new StandardMaterial("obsidianBarrelGlowMat", scene);
+    this.barrelGlowMat.disableLighting = true;
+    this.barrelGlowMat.diffuseColor = Color3.Black();
+    this.barrelGlowMat.specularColor = Color3.Black();
+    this.barrelGlowMat.emissiveColor = Color3.Black();
+    this.barrelGlowMat.alpha = 0;
+
+    const barrelCenters: Array<{ side: "left" | "right"; x: number; y: number }> = [
+      { side: "left", x: 17.1, y: 77.7 },
+      { side: "left", x: 18.3, y: 77.0 },
+      { side: "left", x: 15.4, y: 76.0 },
+      { side: "left", x: 19.6, y: 76.2 },
+      { side: "left", x: 16.7, y: 75.2 },
+      { side: "left", x: 18.1, y: 74.4 },
+      { side: "right", x: -18.5, y: 77.7 },
+      { side: "right", x: -19.7, y: 77.0 },
+      { side: "right", x: -16.8, y: 76.0 },
+      { side: "right", x: -21.0, y: 76.2 },
+      { side: "right", x: -18.1, y: 75.2 },
+      { side: "right", x: -19.5, y: 74.4 },
+    ];
+
+    barrelCenters.forEach((b, idx) => {
+      const parent = b.side === "left" ? lClav : rClav;
+      const inv = b.side === "left" ? lInv : rInv;
+      if (!parent || !inv) return;
+
+      const disc = MeshBuilder.CreateCylinder(
+        `obsidianBarrelGlow_${idx}`,
+        { height: 0.004, diameter: 0.0072, tessellation: 12 },
+        scene
+      );
+      disc.material = this.barrelGlowMat;
+      disc.parent = parent;
+      disc.position.copyFrom(Vector3.TransformCoordinates(new Vector3(b.x, b.y, 1.25), inv));
+      const localFwd = Vector3.TransformNormal(Vector3.Forward(), inv).normalize();
+      disc.rotationQuaternion = Quaternion.FromUnitVectorsToRef(Vector3.Up(), localFwd, new Quaternion());
+      disc.alwaysSelectAsActiveMesh = true;
+      this.barrelGlows.push(disc);
     });
 
     this.missileBodyMat = new StandardMaterial("obsidianMissileBodyMat", scene);
@@ -121,39 +167,60 @@ export class ObsidianVfx {
   }
 
   public triggerMissileSalvo(facingYaw: number): void {
+    this.fireSurge = 1.0;
     const fwdX = -Math.sin(facingYaw);
     const fwdZ = -Math.cos(facingYaw);
     const rightX = -Math.cos(facingYaw);
     const rightZ = Math.sin(facingYaw);
 
-    const spreadLift = [
-      { spread: -0.07, lift: 0.22 },
-      { spread: 0.07, lift: 0.22 },
-      { spread: -0.02, lift: 0.14 },
-      { spread: 0.02, lift: 0.14 },
+    // Resolve all 4 muzzle world positions first so we can aim relative to the character centerline
+    const muzzlePositions: Vector3[] = [];
+    for (let i = 0; i < this.missiles.length; i++) {
+      const pos = new Vector3();
+      const anchor = this.muzzleAnchors[i];
+      if (anchor) {
+        const wm = anchor.computeWorldMatrix(true);
+        Vector3.TransformCoordinatesToRef(Vector3.Zero(), wm, pos);
+      } else {
+        const fallback = this.rig.getBoneWorldPosition(
+          i % 2 === 0 ? this.rig.bones.lShoulderPlate : this.rig.bones.rShoulderPlate
+        );
+        if (fallback) {
+          pos.copyFrom(fallback);
+        } else {
+          const sideSign = i % 2 === 0 ? -1 : 1;
+          pos.set(rightX * 17 * sideSign, 76, rightZ * 17 * sideSign);
+        }
+      }
+      muzzlePositions.push(pos);
+    }
+
+    // Centerline origin at shoulder height; converge inward to staggered torso offsets (not a single pinpoint)
+    const centerX = muzzlePositions.length >= 2 ? (muzzlePositions[0].x + muzzlePositions[1].x) * 0.5 : 0;
+    const centerY = muzzlePositions.length >= 2 ? (muzzlePositions[0].y + muzzlePositions[1].y) * 0.5 : 76;
+    const centerZ = muzzlePositions.length >= 2 ? (muzzlePositions[0].z + muzzlePositions[1].z) * 0.5 : 0;
+
+    // Target zone 185m ahead with light gravity lead -> rockets streak level/straight across upper-chest height
+    const salvoOffsets = [
+      { sideM: -3.5, dropM: 2.0 },
+      { sideM: 3.5, dropM: 0.5 },
+      { sideM: -1.5, dropM: -2.5 },
+      { sideM: 1.5, dropM: -4.0 },
     ];
 
     for (let i = 0; i < this.missiles.length; i++) {
       const m = this.missiles[i];
-      const spec = spreadLift[i % spreadLift.length];
+      const spec = salvoOffsets[i % salvoOffsets.length];
+      const muzzle = muzzlePositions[i];
 
-      const dir = new Vector3(
-        fwdX + rightX * spec.spread,
-        spec.lift,
-        fwdZ + rightZ * spec.spread
-      ).normalize();
+      const targetX = centerX + fwdX * 185 + rightX * spec.sideM;
+      const targetY = centerY + spec.dropM;
+      const targetZ = centerZ + fwdZ * 185 + rightZ * spec.sideM;
 
-      const anchor = this.muzzleAnchors[i];
-      if (anchor) {
-        const wm = anchor.computeWorldMatrix(true);
-        Vector3.TransformCoordinatesToRef(Vector3.Zero(), wm, m.body.position);
-      } else {
-        const lFallback = this.rig.getBoneWorldPosition(this.rig.bones.lShoulderPlate) ?? new Vector3(rightX * -17, 76, rightZ * -17);
-        const rFallback = this.rig.getBoneWorldPosition(this.rig.bones.rShoulderPlate) ?? new Vector3(rightX * 17, 76, rightZ * 17);
-        m.body.position.copyFrom(i % 2 === 0 ? lFallback : rFallback);
-      }
+      const dir = new Vector3(targetX - muzzle.x, targetY - muzzle.y, targetZ - muzzle.z).normalize();
+
       // Offset half a cylinder forward so exhaust tail sits inside the tube and nose clears the socket
-      m.body.position.addInPlaceFromFloats(dir.x * 1.8, dir.y * 1.8, dir.z * 1.8);
+      m.body.position.copyFrom(muzzle).addInPlaceFromFloats(dir.x * 1.8, dir.y * 1.8, dir.z * 1.8);
 
       m.velocity.copyFrom(dir).scaleInPlace(MISSILE_SPEED);
       Quaternion.FromUnitVectorsToRef(Vector3.Up(), dir, this.tmpQuat);
@@ -170,12 +237,23 @@ export class ObsidianVfx {
     }
   }
 
-  public update(deltaTime: number, _missilePodWeight: number = 0): void {
+  public update(deltaTime: number, missilePodWeight: number = 0): void {
+    this.pulseTime += deltaTime;
+    this.fireSurge = Math.max(0, this.fireSurge - deltaTime * 2.4);
+
+    // Keep a very faint dormant orange ember when inactive (w=0), ramping to bright glow when armed (w=1)
+    const w = Math.max(0, Math.min(1, missilePodWeight));
+    const smoothW = w * w * (3 - 2 * w);
+    const activePulse = 1.9 + 0.28 * Math.sin(this.pulseTime * 5.0) + this.fireSurge * 1.4;
+    const intensity = 0.22 + (activePulse - 0.22) * smoothW;
+    this.barrelGlowMat.emissiveColor.set(0.95 * intensity, 0.34 * intensity, 0.05 * intensity);
+    this.barrelGlowMat.alpha = 0.42 + 0.54 * smoothW;
+
     for (const m of this.missiles) {
       if (!m.active) continue;
       m.age += deltaTime;
 
-      m.velocity.y -= 28.0 * deltaTime;
+      m.velocity.y -= 6.5 * deltaTime;
       m.body.position.addInPlaceFromFloats(
         m.velocity.x * deltaTime,
         m.velocity.y * deltaTime,
@@ -211,6 +289,8 @@ export class ObsidianVfx {
   }
 
   public dispose(): void {
+    for (const disc of this.barrelGlows) disc.dispose();
+    this.barrelGlowMat.dispose();
     for (const anchor of this.muzzleAnchors) anchor.dispose();
     for (const m of this.missiles) {
       for (const puff of m.trails) puff.dispose();
