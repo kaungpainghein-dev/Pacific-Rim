@@ -3,7 +3,7 @@
  * Maps Babylon.js / glTF node names (Object_*) to their human-readable GLB mesh identifiers.
  */
 
-export interface GipsyMeshInfo {
+export interface IGipsyMeshInfo {
   readonly nodeName: string;
   readonly nodeIndex: number;
   readonly meshIndex: number;
@@ -13,7 +13,7 @@ export interface GipsyMeshInfo {
 /**
  * All 137 meshes extracted from gipsy_danger.glb mapped by their runtime node names.
  */
-export const GIPSY_DANGER_MESHES: Record<string, GipsyMeshInfo> = {
+export const GIPSY_DANGER_MESHES: Record<string, IGipsyMeshInfo> = {
   "Object_7": { nodeName: "Object_7", nodeIndex: 7, meshIndex: 0, meshName: "Gipsy-L-Sword_Material.001_0" },
   "Object_9": { nodeName: "Object_9", nodeIndex: 9, meshIndex: 1, meshName: "Gipsy-R-Sword_Material.001_0" },
   "Object_11": { nodeName: "Object_11", nodeIndex: 11, meshIndex: 2, meshName: "Gipsy-R-Plasmacaster_Material.001_0" },

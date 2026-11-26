@@ -6,7 +6,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Vector3, Color3, Matrix, Quaternion } from "@babylonjs/core/Maths/math";
 import { SEAWALL_DECK_Y } from "./types";
 
-interface TrafficVehicle {
+interface ITrafficVehicle {
   x: number;
   z: number;
   dirX: number;
@@ -19,7 +19,7 @@ interface TrafficVehicle {
 }
 
 export class TrafficManager {
-  private vehicles: TrafficVehicle[] = [];
+  private vehicles: ITrafficVehicle[] = [];
   private taxiMesh: Mesh;
   private sedanMesh: Mesh;
   private headlightMesh: Mesh;

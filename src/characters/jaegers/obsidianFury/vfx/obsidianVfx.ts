@@ -12,7 +12,7 @@ const MISSILE_LIFETIME = 1.4;
 const MISSILE_SPEED = 145;
 const TRAIL_PER_MISSILE = 4;
 
-interface ActiveMissile {
+interface IActiveMissile {
   body: Mesh;
   glow: Mesh;
   velocity: Vector3;
@@ -46,7 +46,7 @@ export class ObsidianVfx {
   private readonly missileBodyMat: StandardMaterial;
   private readonly missileGlowMat: StandardMaterial;
   private readonly trailMat: StandardMaterial;
-  private readonly missiles: ActiveMissile[] = [];
+  private readonly missiles: IActiveMissile[] = [];
 
   private readonly tmpQuat = new Quaternion();
 

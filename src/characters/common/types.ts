@@ -4,13 +4,22 @@ import type { Vector3 } from "@babylonjs/core/Maths/math";
 
 export type CharacterMode = "idle" | "walk" | "punch" | "guard" | "turn" | "dodge";
 
-export interface CharacterGroundElevation {
+export interface ICharacterGroundElevation {
   y: number;
   stairFactor: number;
   isBlocked: boolean;
 }
 
-export type GroundElevationResolver = (x: number, z: number, currentY?: number) => CharacterGroundElevation;
+export type GroundElevationResolver = (x: number, z: number, currentY?: number) => ICharacterGroundElevation;
+
+export interface IAimCameraState {
+  active: boolean;
+  shoulderOffsetRight: number;
+  shoulderOffsetUp: number;
+  radiusLimit?: number;
+  shoulderJointRight?: number;
+  shoulderJointUp?: number;
+}
 
 export interface ICharacterAnimator {
   mode: CharacterMode;
@@ -58,5 +67,9 @@ export interface ICharacter {
   togglePlasmaMode?(): boolean;
   toggleMissileMode?(): boolean;
   setMode?(mode: CharacterMode): void;
+  getFootWorldPosition?(foot: "left" | "right"): Vector3 | null;
+  getAimCameraState?(): IAimCameraState | null;
+  setAimAngles?(blend: number, pitchOffset: number, yawOffset: number): void;
+  getRangedMuzzleRay?(outPos: Vector3, outDir: Vector3): boolean;
   dispose?(): void;
 }

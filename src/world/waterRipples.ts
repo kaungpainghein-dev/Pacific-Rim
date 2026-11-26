@@ -5,7 +5,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Vector3, Color3 } from "@babylonjs/core/Maths/math";
 import { WATER_SURFACE_Y } from "./types";
 
-interface ActiveRipple {
+interface IActiveRipple {
   mesh: Mesh;
   active: boolean;
   x: number;
@@ -17,7 +17,7 @@ interface ActiveRipple {
 }
 
 export class WaterRippleManager {
-  private ripplePool: ActiveRipple[] = [];
+  private ripplePool: IActiveRipple[] = [];
   private nextRippleIndex: number = 0;
   private material: StandardMaterial;
 

@@ -3,7 +3,7 @@ import { Skeleton } from "@babylonjs/core/Bones/skeleton";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 
-export interface GipsyDangerBones {
+export interface IGipsyDangerBones {
   // Core
   pelvis: Bone | null;
   spine1: Bone | null;
@@ -51,7 +51,7 @@ export interface GipsyDangerBones {
 
 export class GipsyDangerRig {
   public skeleton: Skeleton;
-  public bones: GipsyDangerBones;
+  public bones: IGipsyDangerBones;
   public rightFingerBones: Bone[] = [];
   public rightThumb1: Bone | null = null;
   public rightThumb2: Bone | null = null;
@@ -122,7 +122,7 @@ export class GipsyDangerRig {
     return null;
   }
 
-  private mapBones(): GipsyDangerBones {
+  private mapBones(): IGipsyDangerBones {
     return {
       pelvis: this.findBone("Pelvis_01"),
       spine1: this.findBone("Spine1_02"),

@@ -83,7 +83,7 @@ export function evaluatePlasmaTransform(
   }
 }
 
-export interface PlasmaShotResult {
+export interface IPlasmaShotResult {
   fireTriggered: boolean;
   chargeLevel: number;
 }
@@ -103,7 +103,7 @@ export function evaluatePlasmaShot(
   aimPitchOffset: number = 0,
   aimYawOffset: number = 0,
   aimBlend: number = 0
-): PlasmaShotResult {
+): IPlasmaShotResult {
   let triggered = fireTriggered;
   if (!triggered && progress >= PLASMA_BEAM_FIRE_PROGRESS) {
     triggered = true;

@@ -23,7 +23,7 @@ import { ObsidianFuryAnimator } from "./animator";
 import { getTurnRootFactor } from "./animations/turn";
 import { ObsidianVfx } from "./vfx/obsidianVfx";
 
-export interface ObsidianFuryLoadOptions {
+export interface IObsidianFuryLoadOptions {
   onProgress?: (pct: number) => void;
   assetPath?: string;
   fileName?: string;
@@ -146,7 +146,7 @@ export class ObsidianFury implements ICharacter {
 
   public static async load(
     scene: Scene,
-    options?: ObsidianFuryLoadOptions
+    options?: IObsidianFuryLoadOptions
   ): Promise<ObsidianFury> {
     const assetPath = options?.assetPath ?? "/assets/";
     const fileName = options?.fileName ?? OBSIDIAN_ASSET_FILE;

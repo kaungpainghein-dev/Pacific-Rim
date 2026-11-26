@@ -24,15 +24,15 @@ export function evaluateGuard(rig: ObsidianFuryRig): void {
   rig.rotateCore(rig.bones.spine2, 0.06, -0.14, 0);
   rig.rotateCore(rig.bones.head, -0.08, 0.46, 0);
 
-  // 3. Dual forearm & Fire-Saw shield wall (angled across front, wide elbows to avoid self-clipping)
+  // 3. Staggered dual forearm & Fire-Saw cross guard (Left high/forward, Right lower/tighter so blades clear cleanly)
   rig.rotateBoneAdditive(rig.bones.lClavicle, 0, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rClavicle, 0, 0, 0);
 
-  rig.rotateArm("left", "upArm", 0.92, -0.50, 0.22);
-  rig.rotateArm("left", "forearm", 0.95, 0, 0);
+  rig.rotateArm("left", "upArm", 1.16, -0.48, 0.22);
+  rig.rotateArm("left", "forearm", 0.82, 0, 0);
 
-  rig.rotateArm("right", "upArm", 0.72, -0.44, 0.26);
-  rig.rotateArm("right", "forearm", 1.05, 0, 0);
+  rig.rotateArm("right", "upArm", 0.56, -0.44, 0.26);
+  rig.rotateArm("right", "forearm", 1.18, 0, 0);
 
   rig.setHandFist("both", 1.0);
 }

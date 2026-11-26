@@ -4,7 +4,7 @@ import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { OBSIDIAN_BONE_NAMES, OBSIDIAN_FINGER_FIST_SPECS } from "./modelMetaData";
 
-export interface ObsidianFuryBones {
+export interface IObsidianFuryBones {
   rootScale: Bone | null;
   pelvis: Bone | null;
   spine1: Bone | null;
@@ -45,7 +45,7 @@ export interface ObsidianFuryBones {
  */
 export class ObsidianFuryRig {
   public readonly skeleton: Skeleton;
-  public readonly bones: ObsidianFuryBones;
+  public readonly bones: IObsidianFuryBones;
   public pelvisRestPos: Vector3 | null = null;
 
   private restRotations: Map<Bone, Quaternion> = new Map();
@@ -91,7 +91,7 @@ export class ObsidianFuryRig {
     return null;
   }
 
-  private mapBones(): ObsidianFuryBones {
+  private mapBones(): IObsidianFuryBones {
     return {
       rootScale: this.findBoneExact(OBSIDIAN_BONE_NAMES.rootScale),
       pelvis: this.findBoneExact(OBSIDIAN_BONE_NAMES.pelvis),

@@ -3,7 +3,7 @@ import type { ObsidianFuryRig } from "../rig";
 
 export const SWORD_COMBO_DURATION = 3.10; // Heavy 7,000-ton 2-hit combo with full-body charge & relax
 
-export interface SwordComboResult {
+export interface ISwordComboResult {
   hit1Triggered: boolean;
   hit2Triggered: boolean;
   bladeHeat: number;
@@ -29,7 +29,7 @@ export function evaluateSwordCombo(
   hit2Triggered: boolean,
   onMeleeImpact?: (hitIndex: 1 | 2) => void,
   onFootstepImpact?: (foot: "left" | "right") => void
-): SwordComboResult {
+): ISwordComboResult {
   let hit1 = hit1Triggered;
   let hit2 = hit2Triggered;
   let bladeHeat = 0.25;

@@ -9,16 +9,9 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Inspector } from "@babylonjs/inspector";
 
-import type { GroundElevationResolver, ICharacter } from "../characters/common/types";
-import { GipsyDanger } from "../characters/jaegers/gipsyDanger/model";
-import { ObsidianFury } from "../characters/jaegers/obsidianFury/model";
-import {
-  OBSIDIAN_ESTIMATED_WIDTH_M,
-  OBSIDIAN_TARGET_HEIGHT_M,
-} from "../characters/jaegers/obsidianFury/modelMetaData";
+import type { GroundElevationResolver } from "../characters/common/types";
+import { CharacterManager, type CharacterId } from "../characters/characterManager";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
-
-export type SandboxCharacterId = "gipsy" | "obsidian";
 
 const SANDBOX_FLAT_GROUND: GroundElevationResolver = () => ({
   y: 0,
@@ -33,9 +26,7 @@ export class DevSandboxScreen implements IGameScreen {
   private engine: Engine;
   private canvas: HTMLCanvasElement;
   private camera!: ArcRotateCamera;
-  private player: ICharacter | null = null;
-  private activeCharId: SandboxCharacterId = "gipsy";
-  private isLoadingModel: boolean = false;
+  private readonly characterManager: CharacterManager;
   private cameraTrauma: number = 0;
   private readonly baseCameraTarget: Vector3 = new Vector3(0, 44, 0);
   private readonly updateFps: (deltaTime: number) => void;
@@ -46,18 +37,13 @@ export class DevSandboxScreen implements IGameScreen {
   private devSideWalkDir: -1 | 1 = 1;
   private guardToggled: boolean = false;
   private wasdStrafeMode: boolean = false;
-  private wasdWasActive: boolean = false;
-
-  private keysDown: Set<string> = new Set();
-  private keydownHandler?: (ev: KeyboardEvent) => void;
-  private keyupHandler?: (ev: KeyboardEvent) => void;
-  private blurHandler?: () => void;
 
   constructor(engine: Engine, canvas: HTMLCanvasElement) {
     this.engine = engine;
     this.canvas = canvas;
     this.updateFps = createFpsDetector(this.engine);
     this.scene = new Scene(this.engine);
+    this.characterManager = new CharacterManager(this.scene);
     this.scene.clearColor = new Color4(0.05, 0.07, 0.12, 1.0);
   }
 
@@ -72,14 +58,40 @@ export class DevSandboxScreen implements IGameScreen {
 
   public update(deltaTime: number): void {
     this.updateFps(deltaTime);
-    if (this.player) {
-      this.updateWasdLocomotion(deltaTime);
-      this.player.update(deltaTime);
-      this.baseCameraTarget.set(
-        this.player.position.x,
-        this.player.position.y + 44,
-        this.player.position.z
-      );
+    const player = this.characterManager.player;
+    if (player) {
+      const camRight = this.getCameraRight();
+      const camForward = new Vector3(-camRight.z, 0, camRight.x);
+
+      const hasWasdInput = this.characterManager.handleMovement(deltaTime, camForward, camRight, {
+        lockFacingYaw: this.wasdStrafeMode ? player.rotation.y : undefined,
+        getElevation: SANDBOX_FLAT_GROUND,
+        deferIdleWhenEmpty: true,
+      });
+
+      if (hasWasdInput) {
+        if (this.manualLoopMode !== "none") {
+          this.manualLoopMode = "none";
+          this.syncModeButtons("idle");
+        }
+      } else if (this.manualLoopMode !== "none" && !player.isGuarding && !player.isAttacking) {
+        if (this.manualLoopMode === "walk") {
+          player.animator.setStrafeDirection?.(0);
+          if (player.mode !== "walk") player.setMode?.("walk");
+        } else if (this.manualLoopMode === "sidewalk") {
+          const yaw = player.rotation.y;
+          const rightX = -Math.cos(yaw) * this.devSideWalkDir;
+          const rightZ = Math.sin(yaw) * this.devSideWalkDir;
+          player.move(new Vector3(rightX, 0, rightZ), deltaTime, yaw, SANDBOX_FLAT_GROUND);
+        } else if (this.manualLoopMode === "turn") {
+          player.animator.setStrafeDirection?.(0);
+          player.animator.setTurnDirection?.(this.devTurnDir);
+          if (player.mode !== "turn") player.setMode?.("turn");
+        }
+      }
+
+      this.characterManager.update(deltaTime);
+      this.baseCameraTarget.set(player.position.x, player.position.y + 44, player.position.z);
     }
 
     if (this.cameraTrauma > 0.005) {
@@ -106,63 +118,7 @@ export class DevSandboxScreen implements IGameScreen {
     return new Vector3(camForward.z, 0, -camForward.x);
   }
 
-  private updateWasdLocomotion(deltaTime: number): void {
-    if (!this.player) return;
-
-    const camRight = this.getCameraRight();
-    const camForward = new Vector3(-camRight.z, 0, camRight.x);
-
-    const moveDir = new Vector3(0, 0, 0);
-    if (this.keysDown.has("keyw") || this.keysDown.has("w") || this.keysDown.has("arrowup")) {
-      moveDir.addInPlace(camForward);
-    }
-    if (this.keysDown.has("keys") || this.keysDown.has("s") || this.keysDown.has("arrowdown")) {
-      moveDir.subtractInPlace(camForward);
-    }
-    if (this.keysDown.has("keya") || this.keysDown.has("a") || this.keysDown.has("arrowleft")) {
-      moveDir.subtractInPlace(camRight);
-    }
-    if (this.keysDown.has("keyd") || this.keysDown.has("d") || this.keysDown.has("arrowright")) {
-      moveDir.addInPlace(camRight);
-    }
-
-    const hasWasdInput = moveDir.lengthSquared() >= 0.001;
-    if (hasWasdInput) {
-      if (this.manualLoopMode !== "none") {
-        this.manualLoopMode = "none";
-        this.syncModeButtons("idle");
-      }
-      this.wasdWasActive = true;
-      const lockFacingYaw = this.wasdStrafeMode ? this.player.rotation.y : undefined;
-      this.player.move(moveDir, deltaTime, lockFacingYaw, SANDBOX_FLAT_GROUND);
-      return;
-    }
-
-    if (this.wasdWasActive) {
-      this.wasdWasActive = false;
-      this.player.move(Vector3.Zero(), deltaTime, undefined, SANDBOX_FLAT_GROUND);
-      return;
-    }
-
-    // Drive looped animation tests when idle from WASD
-    if (this.manualLoopMode === "walk" && !this.player.isGuarding && !this.player.isAttacking) {
-      this.player.animator.setStrafeDirection?.(0);
-      if (this.player.mode !== "walk") this.player.setMode?.("walk");
-    } else if (this.manualLoopMode === "sidewalk" && !this.player.isGuarding && !this.player.isAttacking) {
-      // Drive real lateral move() during SideWalk button preview so Phase 2 pelvis shift matches Gipsy
-      const yaw = this.player.rotation.y;
-      const rightX = -Math.cos(yaw) * this.devSideWalkDir;
-      const rightZ = Math.sin(yaw) * this.devSideWalkDir;
-      this.player.move(new Vector3(rightX, 0, rightZ), deltaTime, yaw, SANDBOX_FLAT_GROUND);
-    } else if (this.manualLoopMode === "turn" && !this.player.isGuarding && !this.player.isAttacking) {
-      this.player.animator.setStrafeDirection?.(0);
-      this.player.animator.setTurnDirection?.(this.devTurnDir);
-      if (this.player.mode !== "turn") this.player.setMode?.("turn");
-    }
-  }
-
   private initCamera(): void {
-    // 360-degree orbital inspection camera framed on Jaeger center (~44m)
     this.camera = new ArcRotateCamera("camera", -Math.PI / 2, Math.PI / 2.3, 130, new Vector3(0, 44, 0), this.scene);
     this.camera.attachControl(this.canvas, true);
     this.camera.inputs.removeByType("ArcRotateCameraKeyboardMoveInput");
@@ -172,10 +128,7 @@ export class DevSandboxScreen implements IGameScreen {
   }
 
   private initLighting(): void {
-    this.scene.createDefaultEnvironment({
-      createSkybox: false,
-      createGround: false,
-    });
+    this.scene.createDefaultEnvironment({ createSkybox: false, createGround: false });
 
     const ambientLight = new HemisphericLight("ambient", new Vector3(0, 1, 0), this.scene);
     ambientLight.intensity = 0.9;
@@ -196,7 +149,6 @@ export class DevSandboxScreen implements IGameScreen {
     rimLight.intensity = 1.5;
     rimLight.diffuse = new Color3(0.3, 0.6, 1.0);
 
-    // Optical HDR bloom for Plasma Cannon & Obsidian Fire-Saw / Shoulder Missiles
     const glow = new GlowLayer("plasmaGlow", this.scene, {
       mainTextureFixedSize: 256,
       blurKernelSize: 20,
@@ -221,23 +173,15 @@ export class DevSandboxScreen implements IGameScreen {
     platform.material = platformMat;
   }
 
-  private async loadCharacter(charId: SandboxCharacterId): Promise<void> {
-    if (this.isLoadingModel) return;
-    this.isLoadingModel = true;
+  private async loadCharacter(charId: CharacterId): Promise<void> {
+    if (this.characterManager.isLoading) return;
 
     const badge = document.getElementById("status-badge");
     const stats = document.getElementById("model-stats");
 
-    if (this.player) {
-      this.player.dispose?.();
-      this.player = null;
-    }
-
-    this.activeCharId = charId;
     this.manualLoopMode = "none";
     this.guardToggled = false;
-    this.wasdWasActive = false;
-    this.syncCharacterUi();
+    this.syncCharacterUi(charId);
     this.syncModeButtons("idle");
 
     const label = charId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
@@ -248,41 +192,28 @@ export class DevSandboxScreen implements IGameScreen {
     }
 
     try {
-      if (charId === "obsidian") {
-        const obsidian = await ObsidianFury.load(this.scene, {
-          onProgress: (pct) => {
-            if (badge) badge.textContent = `Downloading ${pct}%`;
+      const player = await this.characterManager.loadCharacter(
+        charId,
+        {
+          onFootstep: () => {
+            const impulse = charId === "obsidian" ? 0.28 : 0.68;
+            this.cameraTrauma = Math.min(1.5, this.cameraTrauma + impulse);
           },
-        });
-        obsidian.animator.onFootstepImpact = () => {
-          this.cameraTrauma = Math.min(1.0, this.cameraTrauma + 0.28);
-        };
-        obsidian.animator.onMeleeImpact = (hitIndex) => {
-          const impulse = hitIndex === 2 ? 1.35 : 0.85;
-          this.cameraTrauma = Math.min(2.2, this.cameraTrauma + impulse);
-        };
-        obsidian.onShoulderMissileFire = () => {
-          this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.05);
-        };
-        this.player = obsidian;
-      } else {
-        const gipsy = await GipsyDanger.load(this.scene, {
-          onProgress: (pct) => {
-            if (badge) badge.textContent = `Downloading ${pct}%`;
+          onMeleeImpact: (_pos, strength) => {
+            const impulse = strength > 2.6 ? 1.35 : strength > 2.0 ? 1.1 : 0.85;
+            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + impulse);
           },
-        });
-        gipsy.animator.onFootstepImpact = () => {
-          this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.68);
-        };
-        gipsy.animator.onPunchImpact = () => {
-          this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.1);
-        };
-        gipsy.onPlasmaBeamFire = () => {
-          this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.35);
-        };
-        this.player = gipsy;
-      }
+          onRangedFire: () => {
+            const impulse = charId === "obsidian" ? 1.05 : 1.35;
+            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + impulse);
+          },
+        },
+        (pct) => {
+          if (badge) badge.textContent = `Downloading ${pct}%`;
+        }
+      );
 
+      this.syncCharacterUi();
       this.baseCameraTarget.set(0, 44, 0);
       this.camera.target.copyFrom(this.baseCameraTarget);
       this.camera.radius = 130;
@@ -292,12 +223,11 @@ export class DevSandboxScreen implements IGameScreen {
         badge.style.background = "rgba(34, 197, 94, 0.2)";
         badge.style.color = "#4ade80";
       }
-      if (stats && this.player) {
-        const h = charId === "obsidian" ? OBSIDIAN_TARGET_HEIGHT_M.toFixed(1) : "88.0";
-        const w = charId === "obsidian" ? OBSIDIAN_ESTIMATED_WIDTH_M.toFixed(1) : "45.0";
+      if (stats) {
+        const def = this.characterManager.activeDefinition;
         stats.innerHTML = `
-          Height: <b>${h}m</b> | Width: <b>${w}m</b><br/>
-          Meshes: <b>${this.player.meshes.length}</b> | Bones: <b>${this.player.skeleton.bones.length}</b><br/>
+          Height: <b>${def.heightM}m</b> | Width: <b>${def.widthM}m</b><br/>
+          Meshes: <b>${player.meshes.length}</b> | Bones: <b>${player.skeleton.bones.length}</b><br/>
           Procedural Animation: <b style="color: #38bdf8;">Active</b>
         `;
       }
@@ -311,91 +241,61 @@ export class DevSandboxScreen implements IGameScreen {
       if (stats) {
         stats.innerHTML = `<span style="color: #f87171; font-weight: bold;">Error: ${err?.message || JSON.stringify(err)}</span>`;
       }
-    } finally {
-      this.isLoadingModel = false;
-    }
-  }
-
-  private toggleRangedSystem(): void {
-    if (!this.player) return;
-    if (this.activeCharId === "obsidian") {
-      this.player.toggleMissileMode?.();
-    } else {
-      this.player.togglePlasmaMode?.();
-    }
-    this.syncCharacterUi();
-  }
-
-  private triggerRangedAction(): void {
-    if (!this.player) return;
-    if (this.activeCharId === "obsidian") {
-      if (this.player.isMissileMode) {
-        this.player.triggerRangedAttack?.();
-      }
-    } else if (this.player.isPlasmaMode) {
-      this.player.triggerAttack();
     }
   }
 
   private setAnimationTestMode(mode: "idle" | "walk" | "turn" | "sidewalk"): void {
-    if (!this.player) return;
+    const player = this.characterManager.player;
+    if (!player) return;
     this.guardToggled = false;
-    this.player.setGuard?.(false);
+    player.setGuard?.(false);
 
     if (mode === "turn") {
       if (this.manualLoopMode === "turn") this.devTurnDir = -this.devTurnDir;
       this.manualLoopMode = "turn";
-      this.player.animator.setStrafeDirection?.(0);
-      this.player.animator.setTurnDirection?.(this.devTurnDir);
-      this.player.setMode?.("turn");
+      player.animator.setStrafeDirection?.(0);
+      player.animator.setTurnDirection?.(this.devTurnDir);
+      player.setMode?.("turn");
     } else if (mode === "sidewalk") {
       if (this.manualLoopMode === "sidewalk") this.devSideWalkDir = this.devSideWalkDir === 1 ? -1 : 1;
       this.manualLoopMode = "sidewalk";
-      this.player.animator.setStrafeDirection?.(this.devSideWalkDir);
-      this.player.setMode?.("walk");
+      player.animator.setStrafeDirection?.(this.devSideWalkDir);
+      player.setMode?.("walk");
     } else if (mode === "walk") {
       this.manualLoopMode = "walk";
-      this.player.animator.setStrafeDirection?.(0);
-      this.player.setMode?.("walk");
+      player.animator.setStrafeDirection?.(0);
+      player.setMode?.("walk");
     } else {
       this.manualLoopMode = "none";
-      this.player.animator.setStrafeDirection?.(0);
-      this.player.setMode?.("idle");
+      player.animator.setStrafeDirection?.(0);
+      player.setMode?.("idle");
     }
 
     this.syncModeButtons(mode);
   }
 
-  private syncCharacterUi(): void {
-    const isObsidian = this.activeCharId === "obsidian";
-    document.getElementById("btn-char-gipsy")?.classList.toggle("active", !isObsidian);
-    document.getElementById("btn-char-obsidian")?.classList.toggle("active", isObsidian);
+  private syncCharacterUi(charId: CharacterId = this.characterManager.activeId): void {
+    const def = this.characterManager.activeDefinition;
+    document.getElementById("btn-char-gipsy")?.classList.toggle("active", charId === "gipsy");
+    document.getElementById("btn-char-obsidian")?.classList.toggle("active", charId === "obsidian");
 
     const title = document.getElementById("jaeger-title");
     if (title) {
-      title.innerHTML = isObsidian
-        ? `<span>🔥</span> Obsidian Fury // Drone Jaeger`
-        : `<span>⚡</span> Gipsy Danger // Mark-3`;
+      title.innerHTML = `<span>${def.badgeIcon}</span> ${def.displayName} // ${def.subtitle}`;
     }
 
     const btnPunch = document.getElementById("btn-punch");
-    if (btnPunch) {
-      btnPunch.textContent = isObsidian ? "Sword Combo (Space)" : "Punch (Space)";
-    }
+    if (btnPunch) btnPunch.textContent = def.controls.attackLabel;
 
     const btnRangedArm = document.getElementById("btn-ranged-arm");
     if (btnRangedArm) {
-      const armed = isObsidian ? Boolean(this.player?.isMissileMode) : Boolean(this.player?.isPlasmaMode);
-      btnRangedArm.textContent = isObsidian
-        ? (armed ? "Pods: Open (E)" : "Pods: Closed (E)")
-        : (armed ? "Plasma: Armed (E)" : "Plasma: Off (E)");
-      btnRangedArm.classList.toggle("active", armed);
+      const arm = def.controls.getArmStatus(this.characterManager.player);
+      btnRangedArm.textContent = arm.label;
+      btnRangedArm.classList.toggle("active", arm.active);
     }
 
     const btnRanged = document.getElementById("btn-ranged");
-    if (btnRanged) {
-      btnRanged.textContent = isObsidian ? "Fire Missiles (R)" : "Fire Plasma (R)";
-    }
+    if (btnRanged) btnRanged.textContent = def.controls.fireLabel;
   }
 
   private syncModeButtons(active: "idle" | "walk" | "turn" | "sidewalk"): void {
@@ -453,14 +353,14 @@ export class DevSandboxScreen implements IGameScreen {
     if (btnGuard) {
       btnGuard.onclick = () => {
         this.guardToggled = !this.guardToggled;
-        this.player?.setGuard?.(this.guardToggled);
+        this.characterManager.triggerAction(this.guardToggled ? "guardStart" : "guardEnd");
         this.syncModeButtons(this.manualLoopMode === "none" ? "idle" : this.manualLoopMode);
       };
     }
 
-    if (btnPunch) btnPunch.onclick = () => this.player?.triggerAttack();
-    if (btnRangedArm) btnRangedArm.onclick = () => this.toggleRangedSystem();
-    if (btnRanged) btnRanged.onclick = () => this.triggerRangedAction();
+    if (btnPunch) btnPunch.onclick = () => this.characterManager.triggerAction("attack");
+    if (btnRangedArm) btnRangedArm.onclick = () => this.characterManager.triggerAction("armSpecial");
+    if (btnRanged) btnRanged.onclick = () => this.characterManager.triggerAction("fireRanged");
 
     if (btnStrafeLock) {
       btnStrafeLock.textContent = this.wasdStrafeMode ? "WASD: Strafe" : "WASD: Free";
@@ -486,73 +386,23 @@ export class DevSandboxScreen implements IGameScreen {
       };
     }
 
-    this.keydownHandler = (ev: KeyboardEvent) => {
-      const code = ev.code.toLowerCase();
-      const key = ev.key.toLowerCase();
-      this.keysDown.add(code);
-      this.keysDown.add(key);
-
-      if (ev.key === "1") this.setAnimationTestMode("idle");
-      if (ev.key === "2") this.setAnimationTestMode("walk");
-      if (ev.key === "3") this.setAnimationTestMode("turn");
-      if (ev.key === "4") this.setAnimationTestMode("sidewalk");
-      if (ev.code === "Space") {
-        ev.preventDefault();
-        this.player?.triggerAttack();
-      }
-      if (!ev.repeat) {
-        if (code === "keyr" || key === "r") {
-          this.triggerRangedAction();
-        }
-        if (code === "keye" || key === "e") {
-          this.toggleRangedSystem();
-        }
-        const fHeld = this.keysDown.has("keyf") || this.keysDown.has("f");
-        const aHeld = this.keysDown.has("keya") || this.keysDown.has("a");
-        const dHeld = this.keysDown.has("keyd") || this.keysDown.has("d");
-        if (fHeld && (code === "keya" || key === "a")) {
-          this.player?.triggerDodge?.(-1);
-        } else if (fHeld && (code === "keyd" || key === "d")) {
-          this.player?.triggerDodge?.(1);
-        } else if ((code === "keyf" || key === "f") && aHeld !== dHeld) {
-          this.player?.triggerDodge?.(aHeld ? -1 : 1);
-        }
-      }
-      if (key === "g") {
-        this.guardToggled = true;
-        this.player?.setGuard?.(true);
-        btnGuard?.classList.add("active");
-      }
-    };
-
-    this.keyupHandler = (ev: KeyboardEvent) => {
-      const code = ev.code.toLowerCase();
-      const key = ev.key.toLowerCase();
-      this.keysDown.delete(code);
-      this.keysDown.delete(key);
-      if (key === "g") {
-        this.guardToggled = false;
-        this.player?.setGuard?.(false);
-        btnGuard?.classList.remove("active");
-      }
-    };
-
-    this.blurHandler = () => {
-      this.keysDown.clear();
-      this.guardToggled = false;
-      this.player?.setGuard?.(false);
-      document.getElementById("btn-guard")?.classList.remove("active");
-    };
-
-    window.addEventListener("keydown", this.keydownHandler);
-    window.addEventListener("keyup", this.keyupHandler);
-    window.addEventListener("blur", this.blurHandler);
+    this.characterManager.attachInput({
+      getCameraRight: () => this.getCameraRight(),
+      onStateChange: () => this.syncCharacterUi(),
+      onGuardChange: (guarding) => {
+        this.guardToggled = guarding;
+        btnGuard?.classList.toggle("active", guarding);
+      },
+      onExtraKeyDown: (ev) => {
+        if (ev.key === "1") this.setAnimationTestMode("idle");
+        if (ev.key === "2") this.setAnimationTestMode("walk");
+        if (ev.key === "3") this.setAnimationTestMode("turn");
+        if (ev.key === "4") this.setAnimationTestMode("sidewalk");
+      },
+    });
   }
 
   public dispose(): void {
-    if (this.keydownHandler) window.removeEventListener("keydown", this.keydownHandler);
-    if (this.keyupHandler) window.removeEventListener("keyup", this.keyupHandler);
-    if (this.blurHandler) window.removeEventListener("blur", this.blurHandler);
     if (Inspector.IsVisible) Inspector.Hide();
 
     this.setDevUiVisible(false);
@@ -580,8 +430,7 @@ export class DevSandboxScreen implements IGameScreen {
       if (el) el.onclick = null;
     }
     document.getElementById("btn-inspector")?.classList.remove("active");
-    this.player?.dispose?.();
-    this.player = null;
+    this.characterManager.dispose();
     this.scene.dispose();
   }
 }

@@ -12,9 +12,14 @@ import { GIPSY_WEAPON_MESH_IDS } from "./modelMetaData";
 import { mergeGipsyMeshes } from "./meshMerger";
 import { PlasmaVfx } from "./vfx/plasmaVfx";
 import { getGroundElevation } from "../../../world/cityGrid";
-import type { CharacterMode, GroundElevationResolver, ICharacter } from "../../common/types";
+import type {
+  CharacterMode,
+  GroundElevationResolver,
+  IAimCameraState,
+  ICharacter,
+} from "../../common/types";
 
-export interface GipsyDangerLoadOptions {
+export interface IGipsyDangerLoadOptions {
   onProgress?: (pct: number) => void;
   assetPath?: string;
   fileName?: string;
@@ -88,7 +93,7 @@ export class GipsyDanger implements ICharacter {
    */
   public static async load(
     scene: Scene,
-    options?: GipsyDangerLoadOptions
+    options?: IGipsyDangerLoadOptions
   ): Promise<GipsyDanger> {
     const assetPath = options?.assetPath ?? "/assets/";
     const fileName = options?.fileName ?? "gipsy_danger.glb";
@@ -199,6 +204,33 @@ export class GipsyDanger implements ICharacter {
 
   public get rotation(): Vector3 {
     return this.meshes[0].rotation;
+  }
+
+  public getFootWorldPosition(foot: "left" | "right"): Vector3 | null {
+    const footBone = foot === "left" ? this.rig.bones.lFoot : this.rig.bones.rFoot;
+    if (footBone && this.meshes[0]) {
+      return footBone.getAbsolutePosition(this.meshes[0]);
+    }
+    return null;
+  }
+
+  public getAimCameraState(): IAimCameraState {
+    return {
+      active: this.isPlasmaMode && this.animator.plasmaWeight >= 0.99,
+      shoulderOffsetRight: 30.0,
+      shoulderOffsetUp: 78.0,
+      radiusLimit: 96,
+      shoulderJointRight: 14,
+      shoulderJointUp: 62,
+    };
+  }
+
+  public setAimAngles(blend: number, pitchOffset: number, yawOffset: number): void {
+    this.setPlasmaAim(blend, pitchOffset, yawOffset);
+  }
+
+  public getRangedMuzzleRay(outPos: Vector3, outDir: Vector3): boolean {
+    return this.plasmaVfx.getMuzzleWorldRay(outPos, outDir);
   }
 
   /**

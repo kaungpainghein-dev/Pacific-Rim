@@ -11,7 +11,7 @@ import {
   SEAWALL_Z,
 } from "./types";
 
-export interface GroundElevation {
+export interface IGroundElevation {
   y: number;
   stairFactor: number;
   isBlocked: boolean;
@@ -20,7 +20,7 @@ export interface GroundElevation {
 /**
  * Calculates surface height and stair climbing factor for locomotion
  */
-export function getGroundElevation(x: number, z: number, currentY: number = 0): GroundElevation {
+export function getGroundElevation(x: number, z: number, currentY: number = 0): IGroundElevation {
   // 1. Elevated City Deck (Z <= -45m)
   if (z <= SEAWALL_Z) {
     return { y: SEAWALL_DECK_Y, stairFactor: 0.0, isBlocked: false };
