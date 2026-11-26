@@ -13,7 +13,7 @@ class PacificRimApp {
 
   constructor() {
     this.canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
-    this.engine = new Engine(this.canvas, true, { preserveDrawingBuffer: true, stencil: true });
+    this.engine = new Engine(this.canvas, false, { preserveDrawingBuffer: false, stencil: true });
 
     this.initUI();
     this.initHotkeys();
@@ -25,7 +25,8 @@ class PacificRimApp {
 
     this.engine.runRenderLoop(() => {
       if (this.currentScreen) {
-        const dt = this.engine.getDeltaTime() / 1000.0;
+        // Cap deltaTime so first-time shader compilation or tab switches never skip animations
+        const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000.0);
         this.currentScreen.update(dt);
         this.currentScreen.scene.render();
       }

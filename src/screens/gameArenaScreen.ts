@@ -1,6 +1,8 @@
 import { Scene } from "@babylonjs/core/scene";
 import type { Engine } from "@babylonjs/core/Engines/engine";
-import { Vector3, Color3, Color4 } from "@babylonjs/core/Maths/math";
+import { Vector3, Color3, Color4, Matrix } from "@babylonjs/core/Maths/math";
+import { Scalar } from "@babylonjs/core/Maths/math.scalar";
+import { Ray } from "@babylonjs/core/Culling/ray";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
@@ -8,7 +10,10 @@ import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 
 import { GipsyDanger } from "../characters/jaegers/gipsyDanger/model";
 import { createHarborWorld, HarborWorld } from "../world/harborWorld";
-import type { IGameScreen, ScreenId } from "./types";
+import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
+
+// Delay (seconds) after Plasma Cannon finishes opening before shifting camera to right shoulder
+const PLASMA_CAMERA_DELAY = 0.15;
 
 export class GameArenaScreen implements IGameScreen {
   public readonly id: ScreenId = "game";
@@ -20,9 +25,22 @@ export class GameArenaScreen implements IGameScreen {
   private player: GipsyDanger | null = null;
   private world: HarborWorld | null = null;
 
-  // Camera trauma shake state
+  // Camera trauma shake & delayed over-the-shoulder plasma camera state
   private cameraTrauma: number = 0;
   private readonly baseCameraTarget: Vector3 = new Vector3(0, 42, 0);
+  private plasmaDelayTimer: number = 0;
+  private plasmaCameraBlend: number = 0;
+  private plasmaCameraEngaged: boolean = false;
+  private cameraTransitionTimer: number = 0;
+  private savedRadiusBeforeAim: number = 140;
+  private savedBetaBeforeAim: number = Math.PI / 2.5;
+  private preferredRadius: number = 140;
+  private cameraOccluded: boolean = false;
+  private readonly springRay: Ray = new Ray(Vector3.Zero(), Vector3.Forward(), 200);
+  private readonly tmpMuzzlePos: Vector3 = new Vector3();
+  private readonly tmpMuzzleDir: Vector3 = new Vector3();
+  private readonly tmpMuzzleTarget: Vector3 = new Vector3();
+  private readonly updateFps: (deltaTime: number) => void;
 
   // Active keyboard tracking
   private keysDown: Set<string> = new Set();
@@ -33,6 +51,7 @@ export class GameArenaScreen implements IGameScreen {
   constructor(engine: Engine, canvas: HTMLCanvasElement) {
     this.engine = engine;
     this.canvas = canvas;
+    this.updateFps = createFpsDetector(this.engine);
     this.scene = new Scene(this.engine);
     // Dark Pacific storm night palette
     this.scene.clearColor = new Color4(0.015, 0.03, 0.065, 1.0);
@@ -52,6 +71,7 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   public update(deltaTime: number): void {
+    this.updateFps(deltaTime);
     if (this.world) {
       this.world.update(deltaTime);
     }
@@ -74,15 +94,129 @@ export class GameArenaScreen implements IGameScreen {
         moveDir.addInPlace(camRight); // Camera's right
       }
 
-      this.player.move(moveDir, deltaTime);
+      // Wait until Plasma initialization completes + adjustable delay before shifting camera to right shoulder
+      const initDone = this.player.isPlasmaMode && this.player.animator.plasmaWeight >= 0.99;
+      if (initDone) {
+        this.plasmaDelayTimer += deltaTime;
+      } else {
+        this.plasmaDelayTimer = 0;
+      }
+      const wantShoulder = initDone && this.plasmaDelayTimer >= PLASMA_CAMERA_DELAY;
+      this.plasmaCameraBlend = Scalar.Lerp(this.plasmaCameraBlend, wantShoulder ? 1 : 0, Math.min(1, deltaTime * 5.0));
+
+      // Level camera horizon (beta = PI/2) & pull closer once on entry; restore on exit without fighting mouse drag
+      if (wantShoulder && !this.plasmaCameraEngaged) {
+        this.plasmaCameraEngaged = true;
+        this.savedRadiusBeforeAim = this.preferredRadius;
+        this.savedBetaBeforeAim = this.camera.beta;
+        this.cameraTransitionTimer = 0.40;
+        // Constrain vertical aim to shoulder-joint limits (~41 deg down to ~27 deg up)
+        this.camera.lowerBetaLimit = 0.85;
+        this.camera.upperBetaLimit = 2.05;
+      } else if (!wantShoulder && this.plasmaCameraEngaged) {
+        this.plasmaCameraEngaged = false;
+        this.cameraTransitionTimer = 0.40;
+        this.camera.lowerBetaLimit = 0.05;
+        this.camera.upperBetaLimit = Math.PI - 0.05;
+      }
+
+      if (this.cameraTransitionTimer > 0) {
+        this.cameraTransitionTimer = Math.max(0, this.cameraTransitionTimer - deltaTime);
+        const step = Math.min(1, deltaTime * 8.0);
+        const goalBeta = wantShoulder ? Math.PI / 2 + 0.02 : this.savedBetaBeforeAim;
+        const goalRadius = wantShoulder ? Math.min(this.savedRadiusBeforeAim, 96) : this.savedRadiusBeforeAim;
+        this.camera.beta = Scalar.Lerp(this.camera.beta, goalBeta, step);
+        this.preferredRadius = Scalar.Lerp(this.preferredRadius, goalRadius, step);
+        if (!this.cameraOccluded) this.camera.radius = this.preferredRadius;
+      } else if (!this.cameraOccluded) {
+        this.preferredRadius = this.camera.radius;
+      }
+
+      const camFacingYaw = Math.atan2(-camForward.x, -camForward.z);
+      // Align Gipsy's facing with camera forward while aiming/firing in shoulder view
+      if (this.plasmaCameraBlend > 0.05 && (moveDir.lengthSquared() < 0.001 || this.player.isAttacking)) {
+        const rootYaw = this.player.meshes[0].rotation.y;
+        const yawDiff = Math.atan2(Math.sin(camFacingYaw - rootYaw), Math.cos(camFacingYaw - rootYaw));
+        this.player.meshes[0].rotation.y += yawDiff * Math.min(1, deltaTime * 10.0);
+      }
+
+      this.player.move(moveDir, deltaTime, this.plasmaCameraBlend > 0.05 ? camFacingYaw : undefined);
+
+      // Blend target from chest center (y+42) over right shoulder (+30m right, y+78) for clear target view
+      const shoulderRight = 30.0 * this.plasmaCameraBlend;
+      const shoulderUp = 42.0 + 36.0 * this.plasmaCameraBlend;
+      this.baseCameraTarget.set(
+        this.player.position.x + camRight.x * shoulderRight,
+        this.player.position.y + shoulderUp,
+        this.player.position.z + camRight.z * shoulderRight
+      );
+
+      // Solve arm pitch & yaw from right shoulder toward camera forward point
+      const aimDir = this.camera.getDirection(Vector3.Forward());
+      if (this.plasmaCameraBlend > 0.05) {
+        const aimTarget = this.baseCameraTarget.add(aimDir.scale(220));
+        const gipsyYaw = this.player.meshes[0].rotation.y;
+        const gipsyRightX = -Math.cos(gipsyYaw);
+        const gipsyRightZ = Math.sin(gipsyYaw);
+        const dx = aimTarget.x - (this.player.position.x + gipsyRightX * 14);
+        const dy = aimTarget.y - (this.player.position.y + 62);
+        const dz = aimTarget.z - (this.player.position.z + gipsyRightZ * 14);
+        const horiz = Math.hypot(dx, dz);
+        const aimPitch = -Math.atan2(dy, Math.max(1, horiz));
+        const targetFlatYaw = Math.atan2(-dx, -dz);
+        const yawError = Math.atan2(Math.sin(targetFlatYaw - gipsyYaw), Math.cos(targetFlatYaw - gipsyYaw));
+        this.player.setPlasmaAim(this.plasmaCameraBlend, aimPitch, -yawError);
+      } else {
+        this.player.setPlasmaAim(0, 0, 0);
+      }
+
       this.player.update(deltaTime);
 
-      // Camera smoothly tracks Gipsy Danger's torso/chest height
-      this.baseCameraTarget.set(
-        this.player.position.x,
-        this.player.position.y + 42,
-        this.player.position.z
-      );
+      // Project the barrel's true world-space aim ray onto screen so the reticle always marks the exact beam impact line
+      const reticle = document.getElementById("plasma-reticle");
+      if (reticle) {
+        if (
+          this.plasmaCameraBlend > 0.7 &&
+          this.player.plasmaVfx.getMuzzleWorldRay(this.tmpMuzzlePos, this.tmpMuzzleDir)
+        ) {
+          this.tmpMuzzleTarget.copyFrom(this.tmpMuzzlePos).addInPlace(this.tmpMuzzleDir.scale(220));
+          const viewport = this.camera.viewport.toGlobal(this.canvas.clientWidth, this.canvas.clientHeight);
+          const projected = Vector3.Project(
+            this.tmpMuzzleTarget,
+            Matrix.IdentityReadOnly,
+            this.scene.getTransformMatrix(),
+            viewport
+          );
+          if (projected.z >= 0 && projected.z <= 1) {
+            reticle.style.left = `${projected.x}px`;
+            reticle.style.top = `${projected.y}px`;
+            reticle.style.display = "block";
+          } else {
+            reticle.style.display = "none";
+          }
+        } else {
+          reticle.style.display = "none";
+        }
+      }
+
+      // Spring-arm check: pull camera in front of any skyscraper blocking the view
+      const buildingMeshes = this.world?.getBuildingMeshes();
+      if (buildingMeshes && buildingMeshes.length > 0) {
+        this.springRay.origin.copyFrom(this.baseCameraTarget);
+        this.springRay.direction.copyFrom(aimDir).scaleInPlace(-1);
+        this.springRay.length = this.preferredRadius + 3;
+        const hit = this.scene.pickWithRay(this.springRay, (m) => buildingMeshes.includes(m as any));
+        if (hit?.hit && hit.distance < this.preferredRadius) {
+          this.camera.radius = Math.max(this.camera.lowerRadiusLimit ?? 24, hit.distance - 3);
+          this.cameraOccluded = true;
+        } else if (this.cameraOccluded) {
+          this.camera.radius = Scalar.Lerp(this.camera.radius, this.preferredRadius, Math.min(1, deltaTime * 8.0));
+          if (Math.abs(this.camera.radius - this.preferredRadius) < 0.5) {
+            this.camera.radius = this.preferredRadius;
+            this.cameraOccluded = false;
+          }
+        }
+      }
     }
 
     // Camera trauma shake decay
@@ -126,7 +260,7 @@ export class GameArenaScreen implements IGameScreen {
     this.camera.attachControl(this.canvas, true);
     // Remove default camera keyboard controls so WASD/Arrow keys do not fight mouse orbital drag
     this.camera.inputs.removeByType("ArcRotateCameraKeyboardMoveInput");
-    this.camera.lowerRadiusLimit = 50;
+    this.camera.lowerRadiusLimit = 24;
     this.camera.upperRadiusLimit = 400;
     this.camera.minZ = 1.0;
     this.camera.maxZ = 5000;
@@ -160,8 +294,8 @@ export class GameArenaScreen implements IGameScreen {
 
     // Controlled HDR bloom — tight kernel, restrained intensity
     const glow = new GlowLayer("plasmaGlow", this.scene, {
-      mainTextureFixedSize: 512,
-      blurKernelSize: 24,
+      mainTextureFixedSize: 256,
+      blurKernelSize: 20,
     });
     glow.intensity = 1.15;
   }
@@ -243,6 +377,8 @@ export class GameArenaScreen implements IGameScreen {
     const btnWalk = document.getElementById("btn-walk");
     const btnTurn = document.getElementById("btn-turn");
     const btnPunch = document.getElementById("btn-punch");
+    const btnInspector = document.getElementById("btn-inspector");
+    if (btnInspector) btnInspector.style.display = "none";
 
     const setMode = (mode: "idle" | "walk" | "turn") => {
       if (this.player && !this.player.isAttacking) {
@@ -314,6 +450,8 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   public dispose(): void {
+    const reticle = document.getElementById("plasma-reticle");
+    if (reticle) reticle.style.display = "none";
     if (this.keydownHandler) window.removeEventListener("keydown", this.keydownHandler);
     if (this.keyupHandler) window.removeEventListener("keyup", this.keyupHandler);
     if (this.blurHandler) window.removeEventListener("blur", this.blurHandler);

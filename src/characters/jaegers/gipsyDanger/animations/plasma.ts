@@ -28,7 +28,10 @@ function smoothstep(t: number): number {
 export function evaluatePlasmaTransform(
   rig: GipsyDangerRig,
   plasmaWeight: number,
-  armPoseWeight: number
+  armPoseWeight: number,
+  aimBlend: number = 0,
+  aimPitchOffset: number = 0,
+  aimYawOffset: number = 0
 ): void {
   const w = Math.max(0, Math.min(1, plasmaWeight));
 
@@ -65,10 +68,18 @@ export function evaluatePlasmaTransform(
     rig.resetRightPlasmaClawPositions();
   }
 
-  // Relaxed bent-up cannon posture tucked naturally beside the torso
+  // Relaxed bent-up hold during initialization -> smoothly raises into active aim pose tracking dot
   if (armPoseWeight > 0.001) {
-    rig.blendBoneAdditive(rig.bones.rArm, -0.22, -0.06, 0.04, armPoseWeight);
-    rig.blendBoneAdditive(rig.bones.rForeArm, -0.52, 0, 0, armPoseWeight);
+    const ab = Math.max(0, Math.min(1, aimBlend));
+    const clampedPitch = Math.max(-0.65, Math.min(0.65, aimPitchOffset));
+    const clampedYaw = Math.max(-0.35, Math.min(0.35, aimYawOffset));
+    const armPitch = -0.22 + (-1.10 + clampedPitch) * ab;
+    const armYaw = -0.06 + 0.10 * ab;
+    const armRoll = 0.04 + (-0.02 + clampedYaw) * ab;
+    const foreArmPitch = -0.52 + 0.38 * ab;
+
+    rig.blendBoneAdditive(rig.bones.rArm, armPitch, armYaw, armRoll, armPoseWeight);
+    rig.blendBoneAdditive(rig.bones.rForeArm, foreArmPitch, 0, 0, armPoseWeight);
   }
 }
 
@@ -88,7 +99,10 @@ export function evaluatePlasmaShot(
   progress: number,
   isGuarding: boolean,
   fireTriggered: boolean,
-  onPlasmaFire?: () => void
+  onPlasmaFire?: () => void,
+  aimPitchOffset: number = 0,
+  aimYawOffset: number = 0,
+  aimBlend: number = 0
 ): PlasmaShotResult {
   let triggered = fireTriggered;
   if (!triggered && progress >= PLASMA_BEAM_FIRE_PROGRESS) {
@@ -115,20 +129,24 @@ export function evaluatePlasmaShot(
   const beamTremor = firing ? Math.sin(progress * 95) * 0.008 : 0;
   const settleOut = progress > 0.72 ? smoothstep((progress - 0.72) / 0.28) : 0;
 
+  const clampedPitch = Math.max(-0.65, Math.min(0.65, aimPitchOffset));
+  const clampedYaw = Math.max(-0.35, Math.min(0.35, aimYawOffset));
+  const ab = Math.max(0, Math.min(1, aimBlend));
+
   if (isGuarding) {
-    // Preserve Left-Arm Forearm Block while locking the cannon steadily toward the enemy
+    // Keep right cannon locked steady in Guard stance (no arm aim movement, matches guard.ts pose)
     evaluateGuard(rig, true);
-    rig.rotateBoneAdditive(rig.bones.rArm, -1.30 + beamTremor, -0.52, 0.08);
+    rig.rotateBoneAdditive(rig.bones.rArm, -1.30 + beamTremor, 0.04, 0.46);
     rig.rotateBoneAdditive(rig.bones.rForeArm, -0.22 + beamTremor * 0.5, 0, 0);
     return { fireTriggered: triggered, chargeLevel };
   }
 
-  // Grounded hydraulic brace while firing beam -> calm settle back to Plasma Ready hold
+  // Grounded hydraulic brace while firing beam -> settle back to aimed hold (if aiming) or low ready
   const hold = 1 - settleOut;
   const lean = aimIn * hold;
   const beamBrace = firing ? 1 : 0;
   rig.setPelvisYOffset(-0.08 * lean - 0.03 * beamBrace);
-  rig.rotateBoneAdditive(rig.bones.pelvis, 0, -0.14 * lean, 0);
+  rig.rotateBoneAdditive(rig.bones.pelvis, 0, 0, 0);
 
   // Subtle braced stance on legs
   rig.rotateBoneAdditive(rig.bones.lUpLeg, -0.08 * lean, -0.06 * lean, -0.06 * lean);
@@ -138,12 +156,12 @@ export function evaluatePlasmaShot(
   rig.rotateBoneAdditive(rig.bones.rKnee, 0.14 * lean, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rFoot, -0.22 * lean, 0, -0.06 * lean);
 
-  // Torso leans gently to absorb sustained beam thrust without snapping backward
+  // Torso stays squared forward toward aim target (no rightward yaw twist)
   const torsoPitch = -0.04 * lean + 0.03 * beamBrace;
-  rig.rotateBoneAdditive(rig.bones.spine1, torsoPitch * 0.4, -0.04 * lean, 0);
-  rig.rotateBoneAdditive(rig.bones.spine2, torsoPitch * 0.35, -0.06 * lean, 0);
-  rig.rotateBoneAdditive(rig.bones.spine3, torsoPitch * 0.25, -0.04 * lean, 0);
-  rig.rotateBoneAdditive(rig.bones.head, 0.04 * lean, 0, 0.14 * lean);
+  rig.rotateBoneAdditive(rig.bones.spine1, torsoPitch * 0.4, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.spine2, torsoPitch * 0.35, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.spine3, torsoPitch * 0.25, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.head, 0.04 * lean, 0, 0);
   rig.rotateBoneAdditive(rig.bones.lCollar, 0, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rCollar, 0, 0, 0);
 
@@ -151,11 +169,12 @@ export function evaluatePlasmaShot(
   rig.rotateBoneAdditive(rig.bones.lArm, 0.12 * lean, 0, -0.14 * lean);
   rig.rotateBoneAdditive(rig.bones.lForeArm, -0.35 * lean, 0, 0);
 
-  // Right cannon arm: raises level forward (-1.32 arm, -0.14 forearm) & stays locked steady (no elbow snap)
-  const targetArmPitch = (-0.22 - 1.10 * aimIn) * (1 - settleOut) + (-0.22) * settleOut + beamTremor;
-  const targetForeArm = (-0.52 + 0.38 * aimIn) * (1 - settleOut) + (-0.52) * settleOut + beamTremor * 0.5;
-  const targetArmYaw = -0.06 - 0.08 * lean;
-  const targetArmRoll = 0.04 + 0.04 * lean;
+  // Right cannon arm: if already raised in Aim Mode, keep raised right into shot & settle back to aimed pose
+  const raiseWeight = Math.max(ab, aimIn) * (1 - settleOut) + ab * settleOut;
+  const targetArmPitch = -0.22 + (-1.10 + clampedPitch) * raiseWeight + beamTremor;
+  const targetForeArm = -0.52 + 0.38 * raiseWeight + beamTremor * 0.5;
+  const targetArmYaw = -0.06 + 0.10 * raiseWeight;
+  const targetArmRoll = 0.04 + (-0.02 + clampedYaw) * raiseWeight;
 
   rig.rotateBoneAdditive(rig.bones.rArm, targetArmPitch, targetArmYaw, targetArmRoll);
   rig.rotateBoneAdditive(rig.bones.rForeArm, targetForeArm, 0, 0);

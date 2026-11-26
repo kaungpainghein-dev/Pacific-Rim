@@ -1,4 +1,5 @@
 import type { Scene } from "@babylonjs/core/scene";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Vector3 } from "@babylonjs/core/Maths/math";
 import type { IWorldEnvironment } from "./types";
 import { CityGridManager } from "./cityGrid";
@@ -24,6 +25,10 @@ export class HarborWorld implements IWorldEnvironment {
 
   public triggerWaterRipple(worldPos: Vector3, intensity: number = 1.0): void {
     this.ripples.trigger(worldPos, intensity);
+  }
+
+  public getBuildingMeshes(): Mesh[] {
+    return this.skyline.getBuildingMeshes();
   }
 
   public update(deltaTime: number): void {

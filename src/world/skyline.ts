@@ -134,6 +134,13 @@ export class SkylineManager {
     this.lowRise.thinInstanceSetBuffer("matrix", new Float32Array(lowMatrices), 16);
     this.midRise.thinInstanceSetBuffer("matrix", new Float32Array(midMatrices), 16);
     this.highRise.thinInstanceSetBuffer("matrix", new Float32Array(highMatrices), 16);
+    this.lowRise.thinInstanceEnablePicking = true;
+    this.midRise.thinInstanceEnablePicking = true;
+    this.highRise.thinInstanceEnablePicking = true;
+  }
+
+  public getBuildingMeshes(): Mesh[] {
+    return [this.lowRise, this.midRise, this.highRise];
   }
 
   private createWindowGridTexture(scene: Scene): DynamicTexture {

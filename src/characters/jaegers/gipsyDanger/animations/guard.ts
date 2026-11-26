@@ -38,9 +38,9 @@ export function evaluateGuard(rig: GipsyDangerRig, isPlasmaMode: boolean = false
   rig.rotateBoneAdditive(rig.bones.lForeArm, -1.35, 0, 0);
 
   if (isPlasmaMode) {
-    // Keep right cannon out of the block impact line and aimed straight ahead toward enemy
-    rig.rotateBoneAdditive(rig.bones.rArm, -1.30, -0.52, 0.08);
-    rig.rotateBoneAdditive(rig.bones.rForeArm, -0.25, 0, 0);
+    // Lock right cannon straight ahead (+0.46 counter-roll cancels -0.46 pelvis/spine twist)
+    rig.rotateBoneAdditive(rig.bones.rArm, -1.30, 0.04, 0.46);
+    rig.rotateBoneAdditive(rig.bones.rForeArm, -0.22, 0, 0);
     rig.clenchLeftFist(1.0);
   } else {
     rig.rotateBoneAdditive(rig.bones.rArm, -0.68, -0.42, 0.38);

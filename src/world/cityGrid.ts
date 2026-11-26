@@ -82,7 +82,6 @@ export class CityGridManager {
     waterMat.specularColor = new Color3(0.45, 0.65, 0.85);
     waterMat.specularPower = 72;
     waterMat.alpha = 0.80;
-    waterMat.needDepthPrePass = true;
     water.material = waterMat;
 
     this.waterMaterial = waterMat;

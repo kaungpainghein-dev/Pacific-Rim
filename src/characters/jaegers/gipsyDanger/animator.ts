@@ -3,6 +3,7 @@ import type { ICharacterAnimator, CharacterMode } from "../../common/types";
 
 import { evaluateIdle } from "./animations/idle";
 import { evaluateWalk } from "./animations/walk";
+import { evaluateSideWalk, getSideWalkRootFactor } from "./animations/sideWalk";
 import { evaluatePunch } from "./animations/punch";
 import { evaluateGuard } from "./animations/guard";
 import { DODGE_DURATION, evaluateDodge, getDodgeLateralSpeed } from "./animations/dodge";
@@ -32,10 +33,15 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         this.beginTransition(newMode === "idle" ? 0.38 : 0.35);
       }
       if (newMode === "walk") {
-        // Start from grounded stride phase (norm 0.25: left planted, right at lift-off) and ramp in
-        const walkSpeed = 1.65 - this.stairFactor * 0.30;
-        this.walkTime = (Math.PI * 0.5) / walkSpeed;
-        this.lastFootStepPhase = 0.25;
+        if (this._strafeDirection !== 0) {
+          this.walkTime = 0;
+          this.lastFootStepPhase = 0;
+        } else {
+          // Start from grounded stride phase (norm 0.25: left planted, right at lift-off) and ramp in
+          const walkSpeed = 1.65 - this.stairFactor * 0.30;
+          this.walkTime = (Math.PI * 0.5) / walkSpeed;
+          this.lastFootStepPhase = 0.25;
+        }
         this.walkRampTime = 0;
       }
       if (newMode !== "turn") {
@@ -53,6 +59,27 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   private punchProgress: number = 0; // 0 to 1
   private isPunching: boolean = false;
   private punchImpactTriggered: boolean = false;
+  public plasmaAimBlend: number = 0;
+  public plasmaAimPitch: number = 0;
+  public plasmaAimYaw: number = 0;
+  public walkDirection: 1 | -1 = 1;
+  private _strafeDirection: -1 | 0 | 1 = 0;
+
+  public setStrafeDirection(dir: -1 | 0 | 1): void {
+    if (this._strafeDirection !== dir) {
+      if (this._mode === "walk") this.beginTransition(0.20);
+      if (dir !== 0) {
+        this.walkTime = 0;
+        this.lastFootStepPhase = 0;
+        this.walkRampTime = 0;
+      }
+      this._strafeDirection = dir;
+    }
+  }
+
+  public getSideWalkMoveFactor(): number {
+    return this._strafeDirection !== 0 ? getSideWalkRootFactor(this.walkTime) : 1;
+  }
 
   public get isAttacking(): boolean {
     return this.isPunching || this.isFiringPlasma;
@@ -252,7 +279,10 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         this.plasmaShotProgress,
         this.isGuarding,
         this.plasmaFireTriggered,
-        this.onPlasmaFire
+        this.onPlasmaFire,
+        this.plasmaAimPitch,
+        this.plasmaAimYaw,
+        this.plasmaAimBlend
       );
       this.plasmaFireTriggered = shotResult.fireTriggered;
       shotChargeLevel = shotResult.chargeLevel;
@@ -270,7 +300,21 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
       this.rig.clenchBothFists(0);
       switch (this._mode) {
         case "walk": {
-          this.walkTime += deltaTime;
+          if (this._strafeDirection !== 0) {
+            this.walkTime += deltaTime;
+            this.walkRampTime = Math.min(0.45, this.walkRampTime + deltaTime);
+            const strafeAmp = Math.sin((this.walkRampTime / 0.45) * Math.PI * 0.5);
+            this.lastFootStepPhase = evaluateSideWalk(
+              this.rig,
+              this.walkTime,
+              this._strafeDirection,
+              this.lastFootStepPhase,
+              this.onFootstepImpact,
+              strafeAmp
+            );
+            break;
+          }
+          this.walkTime += deltaTime * this.walkDirection;
           this.walkRampTime = Math.min(0.90, this.walkRampTime + deltaTime);
           const rampP = this.walkRampTime / 0.90;
           const walkAmp = Math.sin(rampP * Math.PI * 0.5);
@@ -313,7 +357,14 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     const armWeight = canHoldCannonArm
       ? (this._mode === "walk" ? smoothPlasma * 0.85 : smoothPlasma)
       : 0;
-    evaluatePlasmaTransform(this.rig, smoothPlasma, armWeight);
+    evaluatePlasmaTransform(
+      this.rig,
+      smoothPlasma,
+      armWeight,
+      this.plasmaAimBlend,
+      this.plasmaAimPitch,
+      this.plasmaAimYaw
+    );
     this.plasmaChargeLevel = this.isFiringPlasma ? shotChargeLevel : smoothPlasma * 0.18;
 
     // 4. Smooth pose cross-fade across mode changes (walk <-> idle <-> turn <-> guard <-> punch)

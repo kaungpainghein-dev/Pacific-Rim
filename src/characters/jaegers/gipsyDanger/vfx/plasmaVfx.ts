@@ -4,7 +4,6 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { CreateTube } from "@babylonjs/core/Meshes/Builders/tubeBuilder";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
-import { PointLight } from "@babylonjs/core/Lights/pointLight";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { Color3, Quaternion, Vector3 } from "@babylonjs/core/Maths/math";
 import type { GipsyDangerRig } from "../rig";
@@ -80,8 +79,6 @@ export class PlasmaVfx {
   private readonly barrelRimCircle: Mesh;
   private readonly innerRing: Mesh;
   private readonly ringMat: StandardMaterial;
-  private readonly muzzleLight: PointLight;
-  private readonly armFillLight: PointLight;
 
   // Forearm plasma vents — blue glow nodes beneath split bracer plates
   private readonly ventMat: StandardMaterial;
@@ -159,22 +156,8 @@ export class PlasmaVfx {
     markActiveAlways(this.innerRing);
     this.innerRing.setEnabled(false);
 
-    this.muzzleLight = new PointLight("plasmaMuzzleLight", Vector3.Zero(), scene);
-    this.muzzleLight.parent = this.muzzleAnchor;
-    this.muzzleLight.diffuse = new Color3(0.0, 0.08, 1.0);
-    // Soft specular & matched electric-blue color so ground/water reflection isn't a harsh candle hotspot
-    this.muzzleLight.specular = new Color3(0.0, 0.015, 0.16);
-    this.muzzleLight.range = 95;
-    this.muzzleLight.intensity = 0;
-
-    // Body-fill light seated on the forearm bone — casts blue on chest/torso/shoulder that muzzle angle misses
+    // Forearm anchor tracks rForeArm bone for the plasma vent nodes
     this.forearmAnchor = new TransformNode("plasmaForearmAnchor", scene);
-    this.armFillLight = new PointLight("plasmaArmFillLight", Vector3.Zero(), scene);
-    this.armFillLight.parent = this.forearmAnchor;
-    this.armFillLight.diffuse = new Color3(0.0, 0.07, 1.0);
-    this.armFillLight.specular = new Color3(0.0, 0.012, 0.12);
-    this.armFillLight.range = 80;
-    this.armFillLight.intensity = 0;
 
     // Forearm plasma vent spots — 4 glowing nodes spaced along the forearm under bracer split gaps
     this.ventMat = makeHdrGlowMat("plasmaVentMat", scene, RING_CYAN_HDR, 0.90, Constants.ALPHA_ADD);
@@ -408,10 +391,7 @@ export class PlasmaVfx {
       // Keep alpha < 1.0 so blending stays active even at peak firing charge
       this.ringMat.alpha = Math.min(0.95, 0.86 + effectiveCharge * 0.09);
 
-      // Steady, softer light output so ground/water reflection doesn't flicker like a candle
-      this.muzzleLight.intensity = 2.2 + effectiveCharge * 12 + (isBeaming ? 22 : 0);
-
-      // Forearm vents + body fill light — glow proportional to charge
+      // Forearm vents — glow proportional to charge
       const ventBoost = (0.80 + effectiveCharge * 0.65) * flicker;
       this.ventMat.emissiveColor.set(
         RING_CYAN_HDR.r * ventBoost,
@@ -423,7 +403,6 @@ export class PlasmaVfx {
         vent.setEnabled(true);
         vent.scaling.setAll(ventScale);
       }
-      this.armFillLight.intensity = 5 + effectiveCharge * 8 + (isBeaming ? 12 : 0);
 
       // Crackle 3D HDR electric-blue lightning bolts around the hand & claws
       const arcSnap = 0.90 + Math.random() * 0.30;
@@ -439,8 +418,6 @@ export class PlasmaVfx {
         this.regenerateHandLightning(effectiveCharge);
       }
     } else {
-      this.muzzleLight.intensity = 0;
-      this.armFillLight.intensity = 0;
       for (const bolt of this.handBolts) {
         bolt.setEnabled(false);
       }
@@ -497,8 +474,6 @@ export class PlasmaVfx {
     this.beamArcA.dispose();
     this.beamArcB.dispose();
     this.shockRing.dispose();
-    this.muzzleLight.dispose();
-    this.armFillLight.dispose();
     for (const vent of this.forearmVents) vent.dispose();
     this.ventMat.dispose();
     this.forearmAnchor.dispose();

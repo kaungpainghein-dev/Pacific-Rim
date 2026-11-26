@@ -9,6 +9,7 @@ import { GipsyDangerRig } from "./rig";
 import { GipsyDangerAnimator } from "./animator";
 import { getTurnRootFactor } from "./animations/turn";
 import { GIPSY_WEAPON_MESH_IDS } from "./modelMetaData";
+import { mergeGipsyMeshes } from "./meshMerger";
 import { PlasmaVfx } from "./vfx/plasmaVfx";
 import { getGroundElevation } from "../../../world/cityGrid";
 import type { CharacterMode, ICharacter } from "../../common/types";
@@ -41,7 +42,6 @@ export class GipsyDanger implements ICharacter {
 
     // 1. Mesh visibility & cleanup (hide arm blades & weapons for clean fist combat)
     this.meshes.forEach((m) => {
-      m.alwaysSelectAsActiveMesh = true;
       if (m.name === "Object_11") {
         this.plasmaCasterMesh = m;
         if (m.material) {
@@ -111,7 +111,8 @@ export class GipsyDanger implements ICharacter {
       throw new Error(`[GipsyDanger] Failed to load skeleton from ${fileName}`);
     }
 
-    return new GipsyDanger(result.meshes, result.skeletons[0]);
+    const mergedMeshes = mergeGipsyMeshes(result.meshes);
+    return new GipsyDanger(mergedMeshes, result.skeletons[0]);
   }
 
   public update(deltaTime: number): void {
@@ -158,6 +159,12 @@ export class GipsyDanger implements ICharacter {
     return this.animator.togglePlasmaMode();
   }
 
+  public setPlasmaAim(blend: number, pitchOffset: number, yawOffset: number): void {
+    this.animator.plasmaAimBlend = blend;
+    this.animator.plasmaAimPitch = pitchOffset;
+    this.animator.plasmaAimYaw = yawOffset;
+  }
+
   public get isPlasmaMode(): boolean {
     return this.animator.isPlasmaMode;
   }
@@ -200,7 +207,7 @@ export class GipsyDanger implements ICharacter {
    * - Aligned (<= 20°): stride forward at 16 m/s
    * - No keys: idle
    */
-  public move(moveDir: Vector3, deltaTime: number): void {
+  public move(moveDir: Vector3, deltaTime: number, lockFacingYaw?: number): void {
     if (this.animator.isAttacking) return;
 
     // Lateral Tekken sidestep keeps chest squared forward along true perpendicular axis
@@ -244,7 +251,45 @@ export class GipsyDanger implements ICharacter {
       return;
     }
 
-    // 2. Directional input active: evaluate shortest arc to target heading
+    // 2. Aim-locked strafe/backstep: keep facing target yaw while translating along moveDir
+    if (lockFacingYaw !== undefined) {
+      const rootYaw = this.meshes[0].rotation.y;
+      const yawDiff = Math.atan2(Math.sin(lockFacingYaw - rootYaw), Math.cos(lockFacingYaw - rootYaw));
+      this.meshes[0].rotation.y += yawDiff * Math.min(1, deltaTime * 9.0);
+
+      const dir = moveDir.normalizeToNew();
+      const fwdDot = dir.x * (-Math.sin(lockFacingYaw)) + dir.z * (-Math.cos(lockFacingYaw));
+      const rightDot = dir.x * (-Math.cos(lockFacingYaw)) + dir.z * Math.sin(lockFacingYaw);
+
+      if (Math.abs(rightDot) > Math.abs(fwdDot) + 0.1) {
+        // Lightweight lower-body sideWalk for A/D strafing
+        this.animator.walkDirection = 1;
+        this.animator.setStrafeDirection(rightDot >= 0 ? 1 : -1);
+      } else {
+        // Reverse walk cycle when backing up (S)
+        this.animator.setStrafeDirection(0);
+        this.animator.walkDirection = fwdDot >= 0 ? 1 : -1;
+      }
+      if (this.animator.mode !== "walk") {
+        this.animator.mode = "walk";
+      }
+
+      const moveScale = this.animator.getSideWalkMoveFactor();
+      const newX = this.meshes[0].position.x + dir.x * 12.0 * moveScale * deltaTime;
+      const newZ = this.meshes[0].position.z + dir.z * 12.0 * moveScale * deltaTime;
+      const elevation = getGroundElevation(newX, newZ, this.meshes[0].position.y);
+      if (!elevation.isBlocked) {
+        this.meshes[0].position.x = newX;
+        this.meshes[0].position.z = newZ;
+      }
+      this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
+      this.animator.stairFactor = elevation.stairFactor;
+      return;
+    }
+
+    this.animator.setStrafeDirection(0);
+    this.animator.walkDirection = 1;
+    // 2b. Directional input active: evaluate shortest arc to target heading
     const targetYaw = Math.atan2(-moveDir.x, -moveDir.z);
     const rootYaw = this.meshes[0].rotation.y;
     const diff = Math.atan2(Math.sin(targetYaw - rootYaw), Math.cos(targetYaw - rootYaw));

@@ -7,9 +7,10 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { Inspector } from "@babylonjs/inspector";
 
 import { GipsyDanger } from "../characters/jaegers/gipsyDanger/model";
-import type { IGameScreen, ScreenId } from "./types";
+import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
 
 export class DevSandboxScreen implements IGameScreen {
   public readonly id: ScreenId = "dev";
@@ -21,6 +22,7 @@ export class DevSandboxScreen implements IGameScreen {
   private player: GipsyDanger | null = null;
   private cameraTrauma: number = 0;
   private readonly baseCameraTarget: Vector3 = new Vector3(0, 44, 0);
+  private readonly updateFps: (deltaTime: number) => void;
 
   // Clean listener cleanup on dispose
   private keysDown: Set<string> = new Set();
@@ -30,6 +32,7 @@ export class DevSandboxScreen implements IGameScreen {
   constructor(engine: Engine, canvas: HTMLCanvasElement) {
     this.engine = engine;
     this.canvas = canvas;
+    this.updateFps = createFpsDetector(this.engine);
     this.scene = new Scene(this.engine);
     this.scene.clearColor = new Color4(0.05, 0.07, 0.12, 1.0);
   }
@@ -43,6 +46,7 @@ export class DevSandboxScreen implements IGameScreen {
   }
 
   public update(deltaTime: number): void {
+    this.updateFps(deltaTime);
     if (this.player) {
       this.player.update(deltaTime);
       this.baseCameraTarget.set(
@@ -101,15 +105,15 @@ export class DevSandboxScreen implements IGameScreen {
 
     // Optical HDR bloom for Plasma Cannon core, concentric rings, and beam
     const glow = new GlowLayer("plasmaGlow", this.scene, {
-      mainTextureFixedSize: 512,
-      blurKernelSize: 64,
+      mainTextureFixedSize: 256,
+      blurKernelSize: 20,
     });
     glow.intensity = 1.45;
   }
 
   private initEnvironment(): void {
     // Hangar tarmac ground floor
-    const ground = MeshBuilder.CreateGround("ground", { width: 400, height: 400, subdivisions: 80 }, this.scene);
+    const ground = MeshBuilder.CreateGround("ground", { width: 400, height: 400, subdivisions: 2 }, this.scene);
     const groundMat = new StandardMaterial("groundMat", this.scene);
     groundMat.diffuseColor = new Color3(0.12, 0.16, 0.22);
     groundMat.specularColor = new Color3(0.06, 0.06, 0.08);
@@ -182,6 +186,7 @@ export class DevSandboxScreen implements IGameScreen {
     const btnWalk = document.getElementById("btn-walk");
     const btnTurn = document.getElementById("btn-turn");
     const btnPunch = document.getElementById("btn-punch");
+    const btnInspector = document.getElementById("btn-inspector");
 
     let devTurnDir = 1;
     const setMode = (mode: "idle" | "walk" | "turn") => {
@@ -207,8 +212,21 @@ export class DevSandboxScreen implements IGameScreen {
     if (btnWalk) btnWalk.onclick = () => setMode("walk");
     if (btnTurn) btnTurn.onclick = () => setMode("turn");
     if (btnPunch) btnPunch.onclick = () => this.player?.triggerAttack();
+    if (btnInspector) {
+      btnInspector.style.display = "";
+      btnInspector.classList.remove("active");
+      btnInspector.onclick = () => {
+        if (Inspector.IsVisible) {
+          Inspector.Hide();
+          btnInspector.classList.remove("active");
+        } else {
+          Inspector.Show(this.scene, { embedMode: true });
+          btnInspector.classList.add("active");
+        }
+      };
+    }
 
-    this.keydownHandler = async (ev: KeyboardEvent) => {
+    this.keydownHandler = (ev: KeyboardEvent) => {
       const code = ev.code.toLowerCase();
       const key = ev.key.toLowerCase();
       this.keysDown.add(code);
@@ -239,14 +257,6 @@ export class DevSandboxScreen implements IGameScreen {
       if (key === "g") {
         this.player?.setGuard(true);
       }
-      if (key === "i") {
-        if (this.scene.debugLayer.isVisible()) {
-          this.scene.debugLayer.hide();
-        } else {
-          await import("@babylonjs/inspector");
-          this.scene.debugLayer.show({ embedMode: true });
-        }
-      }
     };
 
     this.keyupHandler = (ev: KeyboardEvent) => {
@@ -266,6 +276,12 @@ export class DevSandboxScreen implements IGameScreen {
   public dispose(): void {
     if (this.keydownHandler) window.removeEventListener("keydown", this.keydownHandler);
     if (this.keyupHandler) window.removeEventListener("keyup", this.keyupHandler);
+    if (Inspector.IsVisible) Inspector.Hide();
+    const btnInspector = document.getElementById("btn-inspector");
+    if (btnInspector) {
+      btnInspector.onclick = null;
+      btnInspector.classList.remove("active");
+    }
     this.scene.dispose();
   }
 }

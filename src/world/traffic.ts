@@ -31,6 +31,12 @@ export class TrafficManager {
   private headlightMatrices: Float32Array;
   private taillightMatrices: Float32Array;
 
+  private readonly tmpMat = new Matrix();
+  private readonly tmpPos = new Vector3();
+  private readonly tmpQuat = new Quaternion();
+  private readonly unitScale = new Vector3(1, 1, 1);
+  private uploadTimer = 0;
+
   constructor(scene: Scene) {
     // 1. Car body meshes (Length: 4.6m, Height: 1.4m, Width: 1.9m)
     this.taxiMesh = MeshBuilder.CreateBox(
@@ -138,7 +144,11 @@ export class TrafficManager {
       if (v.dirX < 0 && v.x < v.minBound) v.x = v.maxBound;
     }
 
-    this.updateBuffers();
+    this.uploadTimer += deltaTime;
+    if (this.uploadTimer >= 1 / 30) {
+      this.uploadTimer = 0;
+      this.updateBuffers();
+    }
   }
 
   private updateBuffers(): void {
@@ -146,17 +156,16 @@ export class TrafficManager {
     let sedanIdx = 0;
     let lightIdx = 0;
 
-    const tempMat = new Matrix();
-    const vScale = new Vector3(1, 1, 1);
     const carY = SEAWALL_DECK_Y + 0.68;
 
     for (const v of this.vehicles) {
-      const qRot = Quaternion.RotationYawPitchRoll(v.yaw, 0, 0);
+      Quaternion.RotationYawPitchRollToRef(v.yaw, 0, 0, this.tmpQuat);
 
-      Matrix.ComposeToRef(vScale, qRot, new Vector3(v.x, carY, v.z), tempMat);
+      this.tmpPos.set(v.x, carY, v.z);
+      Matrix.ComposeToRef(this.unitScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       const targetArray = v.isTaxi ? this.taxiMatrices : this.sedanMatrices;
       const offset = (v.isTaxi ? taxiIdx++ : sedanIdx++) * 16;
-      for (let f = 0; f < 16; f++) targetArray[offset + f] = tempMat.m[f];
+      for (let f = 0; f < 16; f++) targetArray[offset + f] = this.tmpMat.m[f];
 
       const forwardX = Math.sin(v.yaw);
       const forwardZ = Math.cos(v.yaw);
@@ -165,20 +174,18 @@ export class TrafficManager {
 
       // 2 Headlights
       [-0.65, 0.65].forEach((side) => {
-        const hx = v.x + forwardX * 2.3 + rightX * side;
-        const hz = v.z + forwardZ * 2.3 + rightZ * side;
-        Matrix.ComposeToRef(vScale, qRot, new Vector3(hx, carY - 0.1, hz), tempMat);
+        this.tmpPos.set(v.x + forwardX * 2.3 + rightX * side, carY - 0.1, v.z + forwardZ * 2.3 + rightZ * side);
+        Matrix.ComposeToRef(this.unitScale, this.tmpQuat, this.tmpPos, this.tmpMat);
         const lOff = lightIdx * 16;
-        for (let f = 0; f < 16; f++) this.headlightMatrices[lOff + f] = tempMat.m[f];
+        for (let f = 0; f < 16; f++) this.headlightMatrices[lOff + f] = this.tmpMat.m[f];
       });
 
       // 2 Taillights
       [-0.65, 0.65].forEach((side) => {
-        const tx = v.x - forwardX * 2.3 + rightX * side;
-        const tz = v.z - forwardZ * 2.3 - rightZ * side;
-        Matrix.ComposeToRef(vScale, qRot, new Vector3(tx, carY - 0.05, tz), tempMat);
+        this.tmpPos.set(v.x - forwardX * 2.3 + rightX * side, carY - 0.05, v.z - forwardZ * 2.3 - rightZ * side);
+        Matrix.ComposeToRef(this.unitScale, this.tmpQuat, this.tmpPos, this.tmpMat);
         const lOff = lightIdx * 16;
-        for (let f = 0; f < 16; f++) this.taillightMatrices[lOff + f] = tempMat.m[f];
+        for (let f = 0; f < 16; f++) this.taillightMatrices[lOff + f] = this.tmpMat.m[f];
       });
 
       lightIdx += 2;
