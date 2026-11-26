@@ -165,7 +165,7 @@ export class GameArenaScreen implements IGameScreen {
         const aimPitch = -Math.atan2(dy, Math.max(1, horiz));
         const targetFlatYaw = Math.atan2(-dx, -dz);
         const yawError = Math.atan2(Math.sin(targetFlatYaw - gipsyYaw), Math.cos(targetFlatYaw - gipsyYaw));
-        this.player.setPlasmaAim(this.plasmaCameraBlend, aimPitch, -yawError);
+        this.player.setPlasmaAim(this.plasmaCameraBlend, aimPitch, yawError);
       } else {
         this.player.setPlasmaAim(0, 0, 0);
       }

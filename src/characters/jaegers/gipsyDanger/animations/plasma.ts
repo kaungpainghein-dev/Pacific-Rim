@@ -136,8 +136,8 @@ export function evaluatePlasmaShot(
   if (isGuarding) {
     // Keep right cannon locked steady in Guard stance (no arm aim movement, matches guard.ts pose)
     evaluateGuard(rig, true);
-    rig.rotateBoneAdditive(rig.bones.rArm, -1.30 + beamTremor, 0.04, 0.46);
-    rig.rotateBoneAdditive(rig.bones.rForeArm, -0.22 + beamTremor * 0.5, 0, 0);
+    rig.rotateBoneAdditive(rig.bones.rArm, -1.32 + beamTremor, 0.04, -0.46);
+    rig.rotateBoneAdditive(rig.bones.rForeArm, -0.14 + beamTremor * 0.5, 0, 0);
     return { fireTriggered: triggered, chargeLevel };
   }
 
