@@ -41,6 +41,7 @@ export class ObsidianFury implements ICharacter {
   public readonly animator: ObsidianFuryAnimator;
   public readonly vfx: ObsidianVfx;
   public onShoulderMissileFire?: () => void;
+  public onMissileHitCheck?: (pos: Vector3) => boolean;
 
   private readonly rootMesh: Mesh;
   private readonly visualOffset: TransformNode;
@@ -161,7 +162,7 @@ export class ObsidianFury implements ICharacter {
             this.armorLightMask = maskTex;
             mat.emissiveTexture = maskTex;
             mat.emissiveColor = new Color3(0.95, 0.34, 0.05);
-            mat.emissiveIntensity = 1.25;
+            mat.emissiveIntensity = 1.65;
           })
           .finally(resolve);
       };
@@ -225,13 +226,19 @@ export class ObsidianFury implements ICharacter {
   }
 
   public getGlowMeshes(): Mesh[] {
-    // Limit GlowLayer to Obsidian VFX glows so the 87-bone skinned body doesn't render twice per frame
-    return this.vfx.getGlowMeshes();
+    const meshes = this.vfx.getGlowMeshes();
+    // Include armor meshes so GlowLayer both blooms the orange vent mask and writes depth to block enemy glow X-ray
+    for (const m of this.meshes) {
+      if (m instanceof Mesh && m !== this.rootMesh && m.getTotalVertices() > 0) {
+        meshes.push(m);
+      }
+    }
+    return meshes;
   }
 
   public update(deltaTime: number): void {
     this.animator.update(deltaTime);
-    this.vfx.update(deltaTime, this.animator.missilePodWeight);
+    this.vfx.update(deltaTime, this.animator.missilePodWeight, this.onMissileHitCheck);
   }
 
   public triggerAttack(): void {
@@ -244,6 +251,14 @@ export class ObsidianFury implements ICharacter {
 
   public toggleMissileMode(): boolean {
     return this.animator.toggleMissileMode();
+  }
+
+  public toggleRunMode(): boolean {
+    return this.animator.toggleRunMode();
+  }
+
+  public get isRunMode(): boolean {
+    return this.animator.isRunMode;
   }
 
   public get isMissileMode(): boolean {
@@ -320,8 +335,8 @@ export class ObsidianFury implements ICharacter {
 
       const elevation = getElevation(newX, newZ, this.rootMesh.position.y);
       if (!elevation.isBlocked) {
-        this.rootMesh.position.x = newX;
-        this.rootMesh.position.z = newZ;
+        this.rootMesh.position.x = elevation.resolvedX ?? newX;
+        this.rootMesh.position.z = elevation.resolvedZ ?? newZ;
       }
       this.rootMesh.position.y = Scalar.Lerp(this.rootMesh.position.y, elevation.y, deltaTime * 8.0);
       this.animator.stairFactor = elevation.stairFactor;
@@ -370,8 +385,8 @@ export class ObsidianFury implements ICharacter {
       const newZ = this.rootMesh.position.z + dir.z * 14.5 * moveScale * deltaTime;
       const elevation = getElevation(newX, newZ, this.rootMesh.position.y);
       if (!elevation.isBlocked) {
-        this.rootMesh.position.x = newX;
-        this.rootMesh.position.z = newZ;
+        this.rootMesh.position.x = elevation.resolvedX ?? newX;
+        this.rootMesh.position.z = elevation.resolvedZ ?? newZ;
       }
       this.rootMesh.position.y = Scalar.Lerp(this.rootMesh.position.y, elevation.y, deltaTime * 8.0);
       this.animator.stairFactor = elevation.stairFactor;
@@ -384,8 +399,9 @@ export class ObsidianFury implements ICharacter {
     const targetYaw = Math.atan2(-moveDir.x, -moveDir.z);
     const rootYaw = this.rootMesh.rotation.y;
     const diff = Math.atan2(Math.sin(targetYaw - rootYaw), Math.cos(targetYaw - rootYaw));
-    const isWalking = this.animator.mode === "walk";
-    const turnThreshold = isWalking ? 1.2 : 0.35;
+    const moveMode: CharacterMode = this.animator.isRunMode ? "run" : "walk";
+    const isMoving = this.animator.mode === "walk" || this.animator.mode === "run";
+    const turnThreshold = isMoving ? 1.2 : 0.35;
 
     if (Math.abs(diff) > turnThreshold) {
       const dirSign = Math.abs(diff) > Math.PI - 0.05 ? 1 : Math.sign(diff);
@@ -402,13 +418,13 @@ export class ObsidianFury implements ICharacter {
       return;
     }
 
-    const steerSpeed = isWalking ? 2.5 : 8.0;
+    const steerSpeed = isMoving ? 2.5 : 8.0;
     this.rootMesh.rotation.y += Math.sign(diff) * Math.min(Math.abs(diff), deltaTime * steerSpeed);
-    if (this.animator.mode !== "walk") {
-      this.animator.mode = "walk";
+    if (this.animator.mode !== moveMode) {
+      this.animator.mode = moveMode;
     }
 
-    const speed = 19.5;
+    const speed = moveMode === "run" ? 34.0 : 19.5;
     const yaw = this.rootMesh.rotation.y;
     const forwardX = -Math.sin(yaw);
     const forwardZ = -Math.cos(yaw);
@@ -418,8 +434,8 @@ export class ObsidianFury implements ICharacter {
 
     const elevation = getElevation(newX, newZ, this.rootMesh.position.y);
     if (!elevation.isBlocked) {
-      this.rootMesh.position.x = newX;
-      this.rootMesh.position.z = newZ;
+      this.rootMesh.position.x = elevation.resolvedX ?? newX;
+      this.rootMesh.position.z = elevation.resolvedZ ?? newZ;
     }
 
     this.rootMesh.position.y = Scalar.Lerp(this.rootMesh.position.y, elevation.y, deltaTime * 8.0);

@@ -110,8 +110,9 @@ export function evaluateRun(
   rig.rotateBoneAdditive(rig.bones.lForeArm, lForeArmPitch, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rForeArm, rForeArmPitch, 0, 0);
 
-  rig.rotateBoneAdditive(rig.bones.lCollar, lArmPitch * 0.14, 0, 0);
-  rig.rotateBoneAdditive(rig.bones.rCollar, rArmPitch * 0.14, 0, 0);
+  // Keep collar armor locked to the upper chest so the neck coils don't rock with arm swing
+  rig.rotateBoneAdditive(rig.bones.lCollar, 0, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.rCollar, 0, 0, 0);
   rig.clenchBothFists(0.85 * ampScale);
 
   // 5. Footstep impacts synced to heel-strike

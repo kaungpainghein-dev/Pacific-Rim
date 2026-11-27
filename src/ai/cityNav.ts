@@ -1,173 +1,70 @@
 import { Vector3 } from "@babylonjs/core/Maths/math";
 import { getGroundElevation } from "../world/cityGrid";
+import {
+  getActiveCityLayout,
+  gridToWorldX,
+  gridToWorldZ,
+  isCellWalkable,
+  isPointNearIntactBuilding,
+  segmentHitsIntactBuilding,
+  worldToGridCol,
+  worldToGridRow,
+  type ICityLayout,
+} from "../world/cityLayout";
 import { SEAWALL_DECK_Y, SEAWALL_Z } from "../world/types";
 
-interface IAabb2D {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-}
-
-interface INavNode {
-  x: number;
-  z: number;
-  neighbors: number[];
-}
-
-// 24 skyscraper block centers from src/world/skyline.ts & cityGrid.ts
-const BLOCK_X = [-312, -208, -104, 104, 208, 312] as const;
-const BLOCK_Z = [-104, -208, -312, -416] as const;
-const STREET_X = [-364, -260, -156, 0, 156, 260, 364] as const;
-const STREET_Z = [-52, -156, -260, -364, -468] as const;
-
-// Max tower half-width (21m) + max jitter (6m) + Jaeger shoulder clearance (~9m)
-const BLOCK_CLEARANCE_HALF = 36.0;
-
-const OBSTACLES: IAabb2D[] = (() => {
-  const boxes: IAabb2D[] = [];
-  for (const bx of BLOCK_X) {
-    for (const bz of BLOCK_Z) {
-      boxes.push({
-        minX: bx - BLOCK_CLEARANCE_HALF,
-        maxX: bx + BLOCK_CLEARANCE_HALF,
-        minZ: bz - BLOCK_CLEARANCE_HALF,
-        maxZ: bz + BLOCK_CLEARANCE_HALF,
-      });
-    }
-  }
-  // Seawall retaining flanks (leaves central X in [-22, 22] ocean stairs open)
-  boxes.push({ minX: -600, maxX: -22.5, minZ: -47.0, maxZ: -41.0 });
-  boxes.push({ minX: 22.5, maxX: 600, minZ: -47.0, maxZ: -41.0 });
-  return boxes;
-})();
-
-const NAV_NODES: INavNode[] = (() => {
-  const nodes: INavNode[] = [];
-  const gridIndex = (xi: number, zi: number) => xi * STREET_Z.length + zi;
-
-  for (let xi = 0; xi < STREET_X.length; xi++) {
-    for (let zi = 0; zi < STREET_Z.length; zi++) {
-      const neighbors: number[] = [];
-      if (xi > 0) neighbors.push(gridIndex(xi - 1, zi));
-      if (xi < STREET_X.length - 1) neighbors.push(gridIndex(xi + 1, zi));
-      if (zi > 0) neighbors.push(gridIndex(xi, zi - 1));
-      if (zi < STREET_Z.length - 1) neighbors.push(gridIndex(xi, zi + 1));
-      nodes.push({ x: STREET_X[xi], z: STREET_Z[zi], neighbors });
-    }
-  }
-
-  // Harbor slipway entrance (idx 35) + 3 open harbor basin waypoints (idx 36..38)
-  const stairsIdx = nodes.length; // 35: (0, -18)
-  const harborLeftIdx = stairsIdx + 1; // 36: (-160, 75)
-  const harborMidIdx = stairsIdx + 2; // 37: (0, 75)
-  const harborRightIdx = stairsIdx + 3; // 38: (160, 75)
-
-  const boulevardFrontIdx = gridIndex(3, 0); // (0, -52)
-  nodes[boulevardFrontIdx].neighbors.push(stairsIdx);
-
-  nodes.push({
-    x: 0,
-    z: -18,
-    neighbors: [boulevardFrontIdx, harborLeftIdx, harborMidIdx, harborRightIdx],
-  });
-  nodes.push({ x: -160, z: 75, neighbors: [stairsIdx, harborMidIdx] });
-  nodes.push({ x: 0, z: 75, neighbors: [stairsIdx, harborLeftIdx, harborRightIdx] });
-  nodes.push({ x: 160, z: 75, neighbors: [stairsIdx, harborMidIdx] });
-
-  return nodes;
-})();
-
-function segmentIntersectsAabb(
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-  box: IAabb2D
-): boolean {
-  const dx = bx - ax;
-  const dz = bz - az;
-  let tMin = 0;
-  let tMax = 1;
-
-  if (Math.abs(dx) < 1e-6) {
-    if (ax < box.minX || ax > box.maxX) return false;
-  } else {
-    const invDx = 1 / dx;
-    let t1 = (box.minX - ax) * invDx;
-    let t2 = (box.maxX - ax) * invDx;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    tMin = Math.max(tMin, t1);
-    tMax = Math.min(tMax, t2);
-    if (tMin > tMax) return false;
-  }
-
-  if (Math.abs(dz) < 1e-6) {
-    if (az < box.minZ || az > box.maxZ) return false;
-  } else {
-    const invDz = 1 / dz;
-    let t1 = (box.minZ - az) * invDz;
-    let t2 = (box.maxZ - az) * invDz;
-    if (t1 > t2) {
-      const tmp = t1;
-      t1 = t2;
-      t2 = tmp;
-    }
-    tMin = Math.max(tMin, t1);
-    tMax = Math.min(tMax, t2);
-    if (tMin > tMax) return false;
-  }
-
-  return true;
-}
+const NAV_OBSTACLE_CLEARANCE = 8.0;
 
 export function isPointInsideObstacle(x: number, z: number): boolean {
-  for (const box of OBSTACLES) {
-    if (x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ) {
-      return true;
-    }
-  }
-  return false;
+  const layout = getActiveCityLayout();
+  if (!layout) return false;
+  return isPointNearIntactBuilding(layout, x, z, NAV_OBSTACLE_CLEARANCE);
 }
 
 export function hasLineOfSight(ax: number, az: number, bx: number, bz: number): boolean {
-  for (const box of OBSTACLES) {
-    if (segmentIntersectsAabb(ax, az, bx, bz, box)) {
-      return false;
-    }
-  }
-  return true;
+  const layout = getActiveCityLayout();
+  if (!layout) return true;
+  return !segmentHitsIntactBuilding(layout, ax, az, bx, bz, NAV_OBSTACLE_CLEARANCE);
 }
 
-function findNearestClearNode(x: number, z: number): number {
-  let bestLosIdx = -1;
-  let bestLosDistSq = Infinity;
-  let fallbackIdx = 0;
-  let fallbackDistSq = Infinity;
+function clampCell(layout: ICityLayout, row: number, col: number): { row: number; col: number } {
+  return {
+    row: Math.max(0, Math.min(layout.rows - 1, row)),
+    col: Math.max(0, Math.min(layout.cols - 1, col)),
+  };
+}
 
-  for (let i = 0; i < NAV_NODES.length; i++) {
-    const n = NAV_NODES[i];
-    const dSq = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z);
-    if (dSq < fallbackDistSq) {
-      fallbackDistSq = dSq;
-      fallbackIdx = i;
-    }
-    if (dSq < bestLosDistSq && hasLineOfSight(x, z, n.x, n.z)) {
-      bestLosDistSq = dSq;
-      bestLosIdx = i;
-    }
+function findNearestWalkableCell(
+  layout: ICityLayout,
+  x: number,
+  z: number
+): { row: number; col: number } {
+  const clamped = clampCell(layout, worldToGridRow(layout, z), worldToGridCol(layout, x));
+  if (isCellWalkable(layout, clamped.row, clamped.col)) {
+    return clamped;
   }
 
-  return bestLosIdx >= 0 ? bestLosIdx : fallbackIdx;
+  let bestRow = clamped.row;
+  let bestCol = clamped.col;
+  let bestDistSq = Infinity;
+  for (let r = 0; r < layout.rows; r++) {
+    for (let c = 0; c < layout.cols; c++) {
+      if (!isCellWalkable(layout, r, c)) continue;
+      const wx = gridToWorldX(layout, c);
+      const wz = gridToWorldZ(layout, r);
+      const dSq = (wx - x) * (wx - x) + (wz - z) * (wz - z);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestRow = r;
+        bestCol = c;
+      }
+    }
+  }
+  return { row: bestRow, col: bestCol };
 }
 
 /**
- * Lightweight A* across the ~39-node Hong Kong Harbor intersection + slipway graph.
- * Returns the next world (x, z) target point to steer toward from `from` to reach `goal`.
+ * Runs 4-neighbor A* directly on the live city grid (respecting randomized roads and demolished buildings).
  */
 export function computeNextNavWaypoint(
   fromX: number,
@@ -181,21 +78,32 @@ export function computeNextNavWaypoint(
     return;
   }
 
-  const startIdx = findNearestClearNode(fromX, fromZ);
-  const goalIdx = findNearestClearNode(goalX, goalZ);
+  const layout = getActiveCityLayout();
+  if (!layout) {
+    outTarget.set(goalX, 0, goalZ);
+    return;
+  }
+
+  const start = findNearestWalkableCell(layout, fromX, fromZ);
+  const goal = findNearestWalkableCell(layout, goalX, goalZ);
+
+  const cols = layout.cols;
+  const rows = layout.rows;
+  const startIdx = start.row * cols + start.col;
+  const goalIdx = goal.row * cols + goal.col;
 
   if (startIdx === goalIdx) {
-    const n = NAV_NODES[startIdx];
-    const distSq = (n.x - fromX) * (n.x - fromX) + (n.z - fromZ) * (n.z - fromZ);
-    if (distSq < 18 * 18) {
+    const wx = gridToWorldX(layout, start.col);
+    const wz = gridToWorldZ(layout, start.row);
+    if (Math.hypot(wx - fromX, wz - fromZ) < 18) {
       outTarget.set(goalX, 0, goalZ);
     } else {
-      outTarget.set(n.x, 0, n.z);
+      outTarget.set(wx, 0, wz);
     }
     return;
   }
 
-  const count = NAV_NODES.length;
+  const count = rows * cols;
   const gScore = new Float64Array(count).fill(Infinity);
   const fScore = new Float64Array(count).fill(Infinity);
   const cameFrom = new Int32Array(count).fill(-1);
@@ -203,10 +111,14 @@ export function computeNextNavWaypoint(
   const open: number[] = [startIdx];
 
   gScore[startIdx] = 0;
-  fScore[startIdx] = Math.hypot(
-    NAV_NODES[goalIdx].x - NAV_NODES[startIdx].x,
-    NAV_NODES[goalIdx].z - NAV_NODES[startIdx].z
-  );
+  fScore[startIdx] = Math.abs(goal.row - start.row) + Math.abs(goal.col - start.col);
+
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+  ];
 
   while (open.length > 0) {
     let bestPos = 0;
@@ -217,23 +129,25 @@ export function computeNextNavWaypoint(
     if (curr === goalIdx) break;
     closed[curr] = 1;
 
-    const cNode = NAV_NODES[curr];
-    for (const next of cNode.neighbors) {
+    const cr = Math.floor(curr / cols);
+    const cc = curr % cols;
+    for (const [dr, dc] of dirs) {
+      const nr = cr + dr;
+      const nc = cc + dc;
+      if (!isCellWalkable(layout, nr, nc)) continue;
+      const next = nr * cols + nc;
       if (closed[next]) continue;
-      const nNode = NAV_NODES[next];
-      const step = Math.hypot(nNode.x - cNode.x, nNode.z - cNode.z);
-      const tentative = gScore[curr] + step;
+
+      const tentative = gScore[curr] + 1;
       if (tentative < gScore[next]) {
         cameFrom[next] = curr;
         gScore[next] = tentative;
-        fScore[next] =
-          tentative + Math.hypot(NAV_NODES[goalIdx].x - nNode.x, NAV_NODES[goalIdx].z - nNode.z);
+        fScore[next] = tentative + Math.abs(goal.row - nr) + Math.abs(goal.col - nc);
         if (!open.includes(next)) open.push(next);
       }
     }
   }
 
-  // Reconstruct path nodes from startIdx -> goalIdx
   const path: number[] = [];
   let trace = goalIdx;
   while (trace !== -1) {
@@ -245,40 +159,59 @@ export function computeNextNavWaypoint(
 
   let chosenIdx = path[0] ?? startIdx;
   if (path.length >= 2) {
-    const first = NAV_NODES[path[0]];
-    const second = NAV_NODES[path[1]];
-    const nearFirst = Math.hypot(first.x - fromX, first.z - fromZ) < 22.0;
-    if (nearFirst || hasLineOfSight(fromX, fromZ, second.x, second.z)) {
+    const r0 = Math.floor(path[0] / cols);
+    const c0 = path[0] % cols;
+    const r1 = Math.floor(path[1] / cols);
+    const c1 = path[1] % cols;
+    const x0 = gridToWorldX(layout, c0);
+    const z0 = gridToWorldZ(layout, r0);
+    const x1 = gridToWorldX(layout, c1);
+    const z1 = gridToWorldZ(layout, r1);
+    if (Math.hypot(x0 - fromX, z0 - fromZ) < 22.0 || hasLineOfSight(fromX, fromZ, x1, z1)) {
       chosenIdx = path[1];
     }
   }
 
-  const chosen = NAV_NODES[chosenIdx];
-  outTarget.set(chosen.x, 0, chosen.z);
+  const cr = Math.floor(chosenIdx / cols);
+  const cc = chosenIdx % cols;
+  outTarget.set(gridToWorldX(layout, cc), 0, gridToWorldZ(layout, cr));
 }
 
 /**
- * Picks a valid walkable patrol destination ~70–130m from (originX, originZ) along avenues or harbor water.
+ * Picks a valid walkable patrol destination along open streets, ruins, or harbor water.
  */
 export function pickRandomPatrolTarget(originX: number, originZ: number, outTarget: Vector3): void {
-  for (let attempt = 0; attempt < 16; attempt++) {
-    const candidate = NAV_NODES[Math.floor(Math.random() * NAV_NODES.length)];
-    const jitterX = candidate.x + (Math.random() - 0.5) * 14;
-    const jitterZ = candidate.z + (Math.random() - 0.5) * 14;
-    const dist = Math.hypot(jitterX - originX, jitterZ - originZ);
-    const elev = getGroundElevation(jitterX, jitterZ, jitterZ <= SEAWALL_Z ? SEAWALL_DECK_Y : 0);
-    if (dist >= 65 && dist <= 260 && !elev.isBlocked && !isPointInsideObstacle(jitterX, jitterZ)) {
-      outTarget.set(jitterX, elev.y, jitterZ);
-      return;
+  const layout = getActiveCityLayout();
+  if (layout) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      // 25% chance to patrol toward open harbor water, 75% along city streets
+      let tx: number;
+      let tz: number;
+      if (attempt < 5) {
+        tx = (Math.random() - 0.5) * 320;
+        tz = 10 + Math.random() * 65;
+      } else {
+        const r = Math.floor(Math.random() * layout.rows);
+        const c = Math.floor(Math.random() * layout.cols);
+        if (!isCellWalkable(layout, r, c)) continue;
+        tx = gridToWorldX(layout, c) + (Math.random() - 0.5) * 14;
+        tz = gridToWorldZ(layout, r) + (Math.random() - 0.5) * 14;
+      }
+
+      const dist = Math.hypot(tx - originX, tz - originZ);
+      const elev = getGroundElevation(tx, tz, tz <= SEAWALL_Z ? SEAWALL_DECK_Y : 0);
+      if (dist >= 65 && dist <= 280 && !elev.isBlocked && !isPointInsideObstacle(tx, tz)) {
+        outTarget.set(tx, elev.y, tz);
+        return;
+      }
     }
   }
-  // Safe central boulevard fallback
-  outTarget.set(0, SEAWALL_DECK_Y, originZ <= SEAWALL_Z ? -156 : 55);
+
+  outTarget.set(0, SEAWALL_DECK_Y, originZ <= SEAWALL_Z ? -69 : 45);
 }
 
 /**
- * Verifies lateral clearance before committing to a left (-1) or right (+1) dodge,
- * flipping to the opposite side if a skyscraper or seawall blocks the preferred direction.
+ * Verifies lateral clearance before committing to a left (-1) or right (+1) dodge.
  */
 export function pickSafeDodgeSide(pos: Vector3, yaw: number, preferredSide: -1 | 1): -1 | 1 {
   const rightX = -Math.cos(yaw);

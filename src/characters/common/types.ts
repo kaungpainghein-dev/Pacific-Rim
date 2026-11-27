@@ -9,6 +9,8 @@ export interface ICharacterGroundElevation {
   y: number;
   stairFactor: number;
   isBlocked: boolean;
+  resolvedX?: number;
+  resolvedZ?: number;
 }
 
 export type GroundElevationResolver = (x: number, z: number, currentY?: number) => ICharacterGroundElevation;
@@ -74,6 +76,8 @@ export interface ICharacter {
   getAimCameraState?(): IAimCameraState | null;
   setAimAngles?(blend: number, pitchOffset: number, yawOffset: number): void;
   getRangedMuzzleRay?(outPos: Vector3, outDir: Vector3): boolean;
+  getActiveBeamRay?(outPos: Vector3, outDir: Vector3): boolean;
+  setActiveBeamLength?(dist: number): void;
   getGlowMeshes?(): Mesh[];
   waitForReady?(): Promise<void>;
   dispose?(): void;

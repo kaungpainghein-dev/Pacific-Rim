@@ -93,6 +93,10 @@ export class JaegerBotController {
   }
 
   public update(deltaTime: number, player: ICharacter | null): void {
+    // AI bots are blocked from using run state
+    if (this.bot.isRunMode) this.bot.toggleRunMode?.();
+    if (this.bot.mode === "run") this.bot.setMode?.("walk");
+
     // Tick energy & cooldowns
     this.energy = Math.min(MAX_ENERGY, this.energy + ENERGY_REGEN_PER_SEC * deltaTime);
     this.cooldowns.rocket = Math.max(0, this.cooldowns.rocket - deltaTime);

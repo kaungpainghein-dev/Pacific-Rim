@@ -5,15 +5,11 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Vector3, Color3, Matrix, Quaternion } from "@babylonjs/core/Maths/math";
 import { SEAWALL_DECK_Y } from "./types";
+import type { ICityLayout } from "./cityLayout";
 
 interface ITrafficVehicle {
   x: number;
   z: number;
-  dirX: number;
-  dirZ: number;
-  speed: number;
-  minBound: number;
-  maxBound: number;
   isTaxi: boolean;
   yaw: number;
 }
@@ -36,7 +32,7 @@ export class TrafficManager {
   private readonly tmpQuat = new Quaternion();
   private readonly unitScale = new Vector3(1, 1, 1);
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, layout: ICityLayout) {
     // 1. Car body meshes (Length: 4.6m, Height: 1.4m, Width: 1.9m)
     this.taxiMesh = MeshBuilder.CreateBox(
       "carTaxiBase",
@@ -85,55 +81,57 @@ export class TrafficManager {
     this.taillightMesh.material = taillightMat;
     this.materials.push(taillightMat);
 
-    // 3. Initialize vehicles along avenues
-    const nsAvenues = [-260, -156, -52, 52, 156, 260];
-    nsAvenues.forEach((avenueX, aIdx) => {
-      for (let i = 0; i < 4; i++) {
-        const isNorth = i % 2 === 0;
-        const laneX = avenueX + (isNorth ? 5.5 : -5.5);
-        const z = -60 - (i * 90) - (aIdx * 15);
-        this.vehicles.push({
-          x: laneX,
-          z,
-          dirX: 0,
-          dirZ: isNorth ? 1 : -1,
-          speed: 16.0 + (i * 2.5),
-          minBound: -440,
-          maxBound: -52,
-          isTaxi: (aIdx + i) % 2 === 0,
-          yaw: isNorth ? 0 : Math.PI,
-        });
-      }
-    });
+    // 3. Place parked vehicles strictly inside valid `1` (road) cells from the grid
+    for (let r = 0; r < layout.rows; r++) {
+      for (let c = 0; c < layout.cols; c++) {
+        if (layout.grid[r][c] !== 1) continue;
+        if ((r + c) % 2 !== 0) continue;
 
-    const ewAvenues = [-54, -156, -260, -364];
-    ewAvenues.forEach((avenueZ, aIdx) => {
-      for (let i = 0; i < 4; i++) {
-        const isEast = i % 2 === 0;
-        const laneZ = avenueZ + (isEast ? 5.5 : -5.5);
-        const x = -300 + (i * 150) + (aIdx * 20);
-        this.vehicles.push({
-          x,
-          z: laneZ,
-          dirX: isEast ? 1 : -1,
-          dirZ: 0,
-          speed: 18.0 + (i * 2.0),
-          minBound: -340,
-          maxBound: 340,
-          isTaxi: (aIdx + i) % 3 === 0,
-          yaw: isEast ? Math.PI / 2 : -Math.PI / 2,
-        });
+        const roadN = r + 1 < layout.rows && layout.grid[r + 1][c] === 1;
+        const roadS = r - 1 >= 0 && layout.grid[r - 1][c] === 1;
+        const roadW = c - 1 >= 0 && layout.grid[r][c - 1] === 1;
+        const roadE = c + 1 < layout.cols && layout.grid[r][c + 1] === 1;
+
+        const cx = layout.originX + c * layout.cellSize;
+        const cz = layout.originZ - r * layout.cellSize;
+        const isNs = (roadN || roadS) && !(roadW && roadE);
+        const isEw = (roadW || roadE) && !(roadN && roadS);
+        if (!isNs && !isEw) continue;
+
+        const side = (r + c) % 4 === 0 ? 1 : -1;
+        if (isNs) {
+          this.vehicles.push({
+            x: cx + side * 6.5,
+            z: cz + ((r % 3) - 1) * 10,
+            isTaxi: (r + c) % 3 === 0,
+            yaw: side > 0 ? 0 : Math.PI,
+          });
+        } else {
+          this.vehicles.push({
+            x: cx + ((c % 3) - 1) * 10,
+            z: cz + side * 6.5,
+            isTaxi: (r + c) % 3 === 0,
+            yaw: side > 0 ? Math.PI / 2 : -Math.PI / 2,
+          });
+        }
       }
-    });
+    }
 
     const taxiCount = this.vehicles.filter((v) => v.isTaxi).length;
     const sedanCount = this.vehicles.length - taxiCount;
-    this.taxiMatrices = new Float32Array(taxiCount * 16);
-    this.sedanMatrices = new Float32Array(sedanCount * 16);
-    this.headlightMatrices = new Float32Array(this.vehicles.length * 2 * 16);
-    this.taillightMatrices = new Float32Array(this.vehicles.length * 2 * 16);
+    this.taxiMatrices = new Float32Array(Math.max(1, taxiCount) * 16);
+    this.sedanMatrices = new Float32Array(Math.max(1, sedanCount) * 16);
+    this.headlightMatrices = new Float32Array(Math.max(1, this.vehicles.length * 2) * 16);
+    this.taillightMatrices = new Float32Array(Math.max(1, this.vehicles.length * 2) * 16);
 
-    this.uploadStaticParkedBuffers();
+    if (this.vehicles.length > 0) {
+      this.uploadStaticParkedBuffers(taxiCount > 0, sedanCount > 0);
+    } else {
+      this.taxiMesh.setEnabled(false);
+      this.sedanMesh.setEnabled(false);
+      this.headlightMesh.setEnabled(false);
+      this.taillightMesh.setEnabled(false);
+    }
     this.taxiMesh.freezeWorldMatrix();
     this.sedanMesh.freezeWorldMatrix();
     this.headlightMesh.freezeWorldMatrix();
@@ -147,7 +145,7 @@ export class TrafficManager {
     // Parked vehicles stay static so thin-instance matrices never re-upload per frame
   }
 
-  private uploadStaticParkedBuffers(): void {
+  private uploadStaticParkedBuffers(hasTaxis: boolean, hasSedans: boolean): void {
     let taxiIdx = 0;
     let sedanIdx = 0;
     let lightIdx = 0;
@@ -182,8 +180,12 @@ export class TrafficManager {
       }
     }
 
-    this.taxiMesh.thinInstanceSetBuffer("matrix", this.taxiMatrices, 16, true);
-    this.sedanMesh.thinInstanceSetBuffer("matrix", this.sedanMatrices, 16, true);
+    if (hasTaxis) this.taxiMesh.thinInstanceSetBuffer("matrix", this.taxiMatrices, 16, true);
+    else this.taxiMesh.setEnabled(false);
+
+    if (hasSedans) this.sedanMesh.thinInstanceSetBuffer("matrix", this.sedanMatrices, 16, true);
+    else this.sedanMesh.setEnabled(false);
+
     this.headlightMesh.thinInstanceSetBuffer("matrix", this.headlightMatrices, 16, true);
     this.taillightMesh.thinInstanceSetBuffer("matrix", this.taillightMatrices, 16, true);
   }

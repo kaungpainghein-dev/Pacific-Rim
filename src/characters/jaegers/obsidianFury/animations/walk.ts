@@ -102,7 +102,7 @@ export function evaluateWalk(
   rig.rotateBoneAdditive(rig.bones.lClavicle, 0, lClavUp, lClavFwd);
   rig.rotateBoneAdditive(rig.bones.rClavicle, 0, rClavUp, rClavFwd);
 
-  const shoulderFlare = 0.12 + 0.04 * ampScale;
+  const shoulderFlare = 0.08 + 0.08 * ampScale;
   rig.rotateArm("left", "upArm", lArmForward, 0, shoulderFlare);
   rig.rotateArm("right", "upArm", rArmForward, 0, shoulderFlare);
   rig.rotateArm("left", "forearm", lForearm, 0, 0);

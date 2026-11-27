@@ -9,7 +9,7 @@ import { Color3, Quaternion, Vector3 } from "@babylonjs/core/Maths/math";
 import type { GipsyDangerRig } from "../rig";
 
 const MUZZLE_BONE_LOCAL_POS = new Vector3(0.010, 0.465, 0.006);
-const BEAM_LENGTH = 260;
+const BEAM_LENGTH = 550;
 const BEAM_DURATION = 0.52;
 const HAND_BOLT_COUNT = 5;
 const HAND_BOLT_POINTS = 8;
@@ -108,6 +108,7 @@ export class PlasmaVfx {
   private readonly shockMat: StandardMaterial;
 
   private beamTimer: number = 0;
+  private beamCurrentLength: number = BEAM_LENGTH;
   private spinAngle: number = 0;
   private readonly tmpPos: Vector3 = new Vector3();
   private readonly tmpDir: Vector3 = new Vector3();
@@ -281,11 +282,20 @@ export class PlasmaVfx {
     return true;
   }
 
+  public get isBeaming(): boolean {
+    return this.beamTimer > 0;
+  }
+
+  public setBeamLength(dist: number): void {
+    this.beamCurrentLength = Math.max(4, Math.min(BEAM_LENGTH, dist));
+  }
+
   /**
    * Releases the high-energy Plasma Beam burst from the cannon muzzle.
    */
   public triggerBeam(): void {
     this.beamTimer = BEAM_DURATION;
+    this.beamCurrentLength = BEAM_LENGTH;
     this.beamCore.setEnabled(true);
     this.beamHalo.setEnabled(true);
     this.beamArcA.setEnabled(true);
@@ -425,14 +435,21 @@ export class PlasmaVfx {
       }
       this.beamAnchor.rotationQuaternion.copyFrom(this.tmpQuat);
 
-      this.beamCore.scaling.set(pulse, 1, pulse);
-      this.beamHalo.scaling.set(pulse * 1.05, 1, pulse * 1.05);
+      const lenRatio = this.beamCurrentLength / BEAM_LENGTH;
+      const halfLen = this.beamCurrentLength * 0.5;
+
+      this.beamCore.scaling.set(pulse, lenRatio, pulse);
+      this.beamCore.position.y = halfLen;
+      this.beamHalo.scaling.set(pulse * 1.05, lenRatio, pulse * 1.05);
+      this.beamHalo.position.y = halfLen;
       this.beamCoreMat.alpha = Math.min(0.96, fade * 1.1);
       this.beamHaloMat.alpha = fade * 0.65;
 
       const arcAngle = norm * 32.0;
-      this.beamArcA.position.set(Math.cos(arcAngle) * 1.1, BEAM_LENGTH * 0.5, Math.sin(arcAngle) * 1.1);
-      this.beamArcB.position.set(-Math.cos(arcAngle * 1.35) * 1.1, BEAM_LENGTH * 0.5, -Math.sin(arcAngle * 1.35) * 1.1);
+      this.beamArcA.scaling.y = lenRatio;
+      this.beamArcB.scaling.y = lenRatio;
+      this.beamArcA.position.set(Math.cos(arcAngle) * 1.1, halfLen, Math.sin(arcAngle) * 1.1);
+      this.beamArcB.position.set(-Math.cos(arcAngle * 1.35) * 1.1, halfLen, -Math.sin(arcAngle * 1.35) * 1.1);
 
       const shockRadius = 2.6 + norm * 14.0;
       this.shockRing.position.y = norm * 20.0;

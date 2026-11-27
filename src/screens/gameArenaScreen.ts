@@ -8,10 +8,12 @@ import { Ray } from "@babylonjs/core/Culling/ray";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 
 import { CharacterManager, type CharacterId } from "../characters/characterManager";
 import { JaegerBotController } from "../ai/jaegerBot";
 import { HarborWorld } from "../world/harborWorld";
+import { WATER_SURFACE_Y } from "../world/types";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
 
 function yieldFrame(): Promise<void> {
@@ -58,6 +60,7 @@ export class GameArenaScreen implements IGameScreen {
   private readonly forwardUnit: Vector3 = new Vector3(0, 0, 1);
   private reticleEl: HTMLElement | null = null;
   private resizeObserver: Observer<AbstractEngine> | null = null;
+  private beamImpactLocked: boolean = false;
   private readonly updateFps: (deltaTime: number) => void;
 
   constructor(engine: Engine, canvas: HTMLCanvasElement) {
@@ -184,6 +187,16 @@ export class GameArenaScreen implements IGameScreen {
       }
 
       this.characterManager.update(deltaTime);
+      if (!this.beamImpactLocked && player.getActiveBeamRay?.(this.tmpMuzzlePos, this.tmpMuzzleDir)) {
+        const res = this.world?.applyBeamDamage(this.tmpMuzzlePos, this.tmpMuzzleDir, 260);
+        if (res && res.hitDist !== null) {
+          this.beamImpactLocked = true;
+          player.setActiveBeamLength?.(res.hitDist);
+          if (res.collapsed) {
+            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 0.55);
+          }
+        }
+      }
       this.enemyBot?.update(deltaTime, player);
 
       // Screen-space reticle tracks muzzle aim ray while over-the-shoulder aim is engaged
@@ -295,6 +308,14 @@ export class GameArenaScreen implements IGameScreen {
     moonLight.position = new Vector3(100, 200, -100);
     moonLight.intensity = 1.25;
     moonLight.diffuse = new Color3(0.60, 0.78, 0.98);
+
+    const glow = new GlowLayer("plasmaGlow", this.scene, {
+      mainTextureFixedSize: 128,
+      blurKernelSize: 12,
+    });
+    glow.intensity = 1.15;
+    glow.setExcludedByDefault(true);
+    this.characterManager.setGlowLayer(glow);
   }
 
   public async loadPlayer(charId: CharacterId = "gipsy"): Promise<void> {
@@ -328,50 +349,83 @@ export class GameArenaScreen implements IGameScreen {
         charId,
         {
           onFootstep: (footPos) => {
-            this.world?.triggerWaterRipple(footPos, 1.0);
+            if (footPos.y < WATER_SURFACE_Y) {
+              this.world?.triggerWaterRipple(footPos, 1.0);
+            }
             this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.68);
           },
           onMeleeImpact: (shockwavePos, strength) => {
-            this.world?.triggerWaterRipple(shockwavePos, strength);
-            this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 1.1);
+            if (shockwavePos.y < WATER_SURFACE_Y) {
+              this.world?.triggerWaterRipple(shockwavePos, strength);
+            }
+            const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
+            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.1 + collapsed * 0.55);
           },
           onRangedFire: (muzzlePos, aimDir) => {
-            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.35);
-            if (muzzlePos && aimDir && aimDir.y < -0.02 && muzzlePos.y > 0) {
-              const hitDist = Math.min(240, muzzlePos.y / -aimDir.y);
-              this.world?.triggerWaterRipple(muzzlePos.add(aimDir.scale(hitDist)), 3.0);
+            this.beamImpactLocked = false;
+            let collapsed = false;
+            if (muzzlePos && aimDir) {
+              const res = this.world?.applyBeamDamage(muzzlePos, aimDir, 260);
+              if (res && res.hitDist !== null) {
+                this.beamImpactLocked = true;
+                this.characterManager.player?.setActiveBeamLength?.(res.hitDist);
+                collapsed = res.collapsed;
+              }
+              if (aimDir.y < -0.02 && muzzlePos.y > 0) {
+                const hitDist = Math.min(res?.hitDist ?? 550, muzzlePos.y / -aimDir.y);
+                const splash = muzzlePos.add(aimDir.scale(hitDist));
+                if (splash.z > -45) this.world?.triggerWaterRipple(splash, 3.0);
+              }
             }
+            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.35 + (collapsed ? 0.55 : 0));
           },
         },
         (pct) => {
           if (badge) badge.textContent = `Deploying ${defLabel} ${pct}%`;
         }
       );
-      player.position.set(0, 0, 0);
+      if ("onMissileHitCheck" in player) {
+        (player as { onMissileHitCheck?: (pos: Vector3) => boolean }).onMissileHitCheck = (pos) => {
+          const hit = this.world?.checkMissileHit(pos) ?? false;
+          if (hit) this.cameraTrauma = Math.min(1.9, this.cameraTrauma + 0.65);
+          return hit;
+        };
+      }
+      player.position.set(0, 0, 12);
       player.rotation.y = 0;
       await yieldFrame();
 
-      // Spawn opposing AI Jaeger bot on the Hong Kong Harbor central avenue
+      // Spawn opposing AI Jaeger bot on a verified open road cell
       const botId: CharacterId = charId === "gipsy" ? "obsidian" : "gipsy";
       const botLabel = botId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
       if (badge) badge.textContent = `Deploying ${botLabel}...`;
       const botChar = await this.characterManager.spawnNpc(botId, {
         onFootstep: (footPos) => {
-          this.world?.triggerWaterRipple(footPos, 0.85);
+          if (footPos.y < WATER_SURFACE_Y) {
+            this.world?.triggerWaterRipple(footPos, 0.85);
+          }
           const p = this.characterManager.player;
           if (p && Vector3.DistanceSquared(footPos, p.position) < 140 * 140) {
-            this.cameraTrauma = Math.min(1.2, this.cameraTrauma + 0.22);
+            this.cameraTrauma = Math.min(1.2, this.cameraTrauma + 0.45);
           }
         },
         onMeleeImpact: (shockwavePos, strength) => {
-          this.world?.triggerWaterRipple(shockwavePos, strength * 0.8);
+          if (shockwavePos.y < WATER_SURFACE_Y) {
+            this.world?.triggerWaterRipple(shockwavePos, strength * 0.8);
+          }
+          const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
           const p = this.characterManager.player;
-          if (p && Vector3.DistanceSquared(shockwavePos, p.position) < 150 * 150) {
-            this.cameraTrauma = Math.min(1.8, this.cameraTrauma + 0.55);
+          if (p && (collapsed > 0 || Vector3.DistanceSquared(shockwavePos, p.position) < 150 * 150)) {
+            this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 0.55 + collapsed * 0.45);
           }
         },
       });
-      botChar.position.set(0, 14, -220);
+      if ("onMissileHitCheck" in botChar) {
+        (botChar as { onMissileHitCheck?: (pos: Vector3) => boolean }).onMissileHitCheck = (pos) =>
+          this.world?.checkMissileHit(pos) ?? false;
+      }
+      const botSpawn = this.world?.getRecommendedBotSpawn() ?? { x: 0, y: 14, z: -220 };
+      botChar.position.set(botSpawn.x, botSpawn.y, botSpawn.z);
       botChar.rotation.y = Math.PI;
       this.enemyBot = new JaegerBotController(botChar);
 

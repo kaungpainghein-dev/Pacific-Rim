@@ -2,6 +2,7 @@ import type { CharacterMode, ICharacterAnimator } from "../../common/types";
 import { ObsidianFuryRig } from "./rig";
 import { evaluateIdle } from "./animations/idle";
 import { evaluateWalk } from "./animations/walk";
+import { evaluateRun } from "./animations/run";
 import { evaluateSideWalk, getSideWalkRootFactor } from "./animations/sideWalk";
 import { evaluateTurn, TURN_CADENCE, TURN_LEAD_IN } from "./animations/turn";
 import { evaluateGuard } from "./animations/guard";
@@ -25,6 +26,7 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
   public turnDir: number = 1;
   public stairFactor: number = 0;
   public isGuarding: boolean = false;
+  public isRunMode: boolean = false;
   public bladeHeatLevel: number = 0.25;
 
   public onFootstepImpact?: (foot: "left" | "right") => void;
@@ -74,22 +76,48 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
   public set mode(newMode: CharacterMode) {
     if (this.isAttacking || this.isDodgingState) return;
     if (this._mode === newMode) return;
-    if (this._mode === "idle" && newMode === "walk" && this.transitionTime >= this.transitionDuration) {
+    const prevMode = this._mode;
+    const settledIdleToWalk =
+      prevMode === "idle" &&
+      newMode === "walk" &&
+      this._strafeDirection === 0 &&
+      this.transitionTime >= this.transitionDuration;
+
+    if (settledIdleToWalk) {
       this.transitionTime = this.transitionDuration;
     } else {
       this.beginTransition(newMode === "idle" ? 0.38 : 0.35);
     }
 
     if (newMode === "walk") {
+      const walkSpeed = 1.65 - this.stairFactor * 0.30;
       if (this._strafeDirection !== 0) {
         this.walkTime = 0;
         this.lastFootStepPhase = 0;
-      } else {
-        const walkSpeed = 1.65 - this.stairFactor * 0.30;
+        this.walkRampTime = 1;
+      } else if (prevMode === "run") {
+        // Preserve stride phase across run -> walk so legs never snap mid-step
+        this.walkTime = (this.walkTime * 3.55) / walkSpeed;
+        this.walkRampTime = 1;
+      } else if (settledIdleToWalk) {
         this.walkTime = (Math.PI * 0.5) / walkSpeed;
         this.lastFootStepPhase = 0.25;
+        this.walkRampTime = 0;
+      } else {
+        this.walkTime = (Math.PI * 0.5) / walkSpeed;
+        this.lastFootStepPhase = 0.25;
+        // Let beginTransition handle the blend alone without double-stacking walkRampTime
+        this.walkRampTime = 1;
       }
-      this.walkRampTime = 0;
+    } else if (newMode === "run") {
+      if (prevMode === "walk" && this._strafeDirection === 0) {
+        const walkSpeed = 1.65 - this.stairFactor * 0.30;
+        this.walkTime = (this.walkTime * walkSpeed) / 3.55;
+      } else {
+        this.walkTime = (Math.PI * 0.5) / 3.55;
+        this.lastFootStepPhase = 0.25;
+      }
+      this.walkRampTime = 1;
     }
 
     if (newMode !== "turn") {
@@ -124,11 +152,16 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
 
   public setStrafeDirection(dir: -1 | 0 | 1): void {
     if (this._strafeDirection !== dir) {
-      if (this._mode === "walk") this.beginTransition(0.20);
+      if (this._mode === "walk") this.beginTransition(0.25);
       if (dir !== 0) {
         this.walkTime = 0;
         this.lastFootStepPhase = 0;
-        this.walkRampTime = 0;
+        this.walkRampTime = this._mode === "walk" ? 1 : 0;
+      } else if (this._mode === "walk") {
+        const walkSpeed = 1.65 - this.stairFactor * 0.30;
+        this.walkTime = (Math.PI * 0.5) / walkSpeed;
+        this.lastFootStepPhase = 0.25;
+        this.walkRampTime = 1;
       }
       this._strafeDirection = dir;
     }
@@ -140,7 +173,7 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
 
   public triggerAttack(): void {
     if (!this.isAttacking && (!this.isDodgingState || this.dodgeProgress >= 0.80)) {
-      this.beginTransition(this.isGuarding && !this.isDodgingState ? 0.28 : 0.18);
+      this.beginTransition(this.isGuarding && !this.isDodgingState ? 0.35 : 0.24);
       this.isDodgingState = false;
       this.dodgeProgress = 0;
       this.isMeleeCombo = true;
@@ -182,6 +215,18 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
     }
   }
 
+  public toggleRunMode(): boolean {
+    this.isRunMode = !this.isRunMode;
+    if (!this.isAttacking && !this.isDodgingState && !this.isGuarding) {
+      if (this._mode === "walk" && this.isRunMode) {
+        this.mode = "run";
+      } else if (this._mode === "run" && !this.isRunMode) {
+        this.mode = "walk";
+      }
+    }
+    return this.isRunMode;
+  }
+
   public triggerDodge(dir: -1 | 1): void {
     if (!this.isAttacking && !this.isDodgingState) {
       this.beginTransition(0.10);
@@ -208,7 +253,7 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
     if (this.isMeleeCombo) {
       this.comboProgress += deltaTime / SWORD_COMBO_DURATION;
       if (this.comboProgress >= 1) {
-        this.beginTransition(this.isGuarding ? 0.35 : 0.24);
+        this.beginTransition(this.isGuarding ? 0.38 : 0.32);
         this.comboProgress = 0;
         this.isMeleeCombo = false;
       }
@@ -217,7 +262,7 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
     if (this.isFiringMissiles) {
       this.missileProgress += deltaTime / SHOULDER_MISSILE_DURATION;
       if (this.missileProgress >= 1) {
-        this.beginTransition(this.isGuarding ? 0.30 : 0.22);
+        this.beginTransition(this.isGuarding ? 0.34 : 0.28);
         this.missileProgress = 0;
         this.isFiringMissiles = false;
       }
@@ -226,7 +271,7 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
     if (this.isDodgingState) {
       this.dodgeProgress += deltaTime / DODGE_DURATION;
       if (this.dodgeProgress >= 1) {
-        this.beginTransition(0.22);
+        this.beginTransition(0.28);
         this.dodgeProgress = 0;
         this.isDodgingState = false;
       }
@@ -296,6 +341,19 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
             this.onFootstepImpact,
             this.stairFactor,
             walkAmp
+          );
+          break;
+        }
+        case "run": {
+          this.walkTime += deltaTime;
+          this.walkRampTime = Math.min(0.45, this.walkRampTime + deltaTime);
+          const runAmp = Math.sin((this.walkRampTime / 0.45) * Math.PI * 0.5);
+          this.lastFootStepPhase = evaluateRun(
+            this.rig,
+            this.walkTime,
+            this.lastFootStepPhase,
+            this.onFootstepImpact,
+            runAmp
           );
           break;
         }

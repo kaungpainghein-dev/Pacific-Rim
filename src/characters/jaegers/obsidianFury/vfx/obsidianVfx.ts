@@ -242,7 +242,11 @@ export class ObsidianVfx {
     }
   }
 
-  public update(deltaTime: number, missilePodWeight: number = 0): void {
+  public update(
+    deltaTime: number,
+    missilePodWeight: number = 0,
+    onMissileHitCheck?: (pos: Vector3) => boolean
+  ): void {
     this.pulseTime += deltaTime;
     this.fireSurge = Math.max(0, this.fireSurge - deltaTime * 2.4);
 
@@ -284,7 +288,8 @@ export class ObsidianVfx {
         }
       }
 
-      if (m.age >= MISSILE_LIFETIME || m.body.position.y <= 0.5) {
+      const hitObstacle = onMissileHitCheck ? onMissileHitCheck(m.body.position) : false;
+      if (hitObstacle || m.age >= MISSILE_LIFETIME || m.body.position.y <= 0.5) {
         m.active = false;
         m.body.setEnabled(false);
         m.glow.setEnabled(false);

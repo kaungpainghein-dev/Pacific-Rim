@@ -203,8 +203,7 @@ export class DevSandboxScreen implements IGameScreen {
         charId,
         {
           onFootstep: () => {
-            const impulse = charId === "obsidian" ? 0.28 : 0.68;
-            this.cameraTrauma = Math.min(1.5, this.cameraTrauma + impulse);
+            this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.68);
           },
           onMeleeImpact: (_pos, strength) => {
             const impulse = strength > 2.6 ? 1.35 : strength > 2.0 ? 1.1 : 0.85;
@@ -254,7 +253,6 @@ export class DevSandboxScreen implements IGameScreen {
   private setAnimationTestMode(mode: "idle" | "walk" | "run" | "turn" | "sidewalk"): void {
     const player = this.characterManager.player;
     if (!player) return;
-    if (mode === "run" && this.characterManager.activeId !== "gipsy") return;
     this.guardToggled = false;
     player.setGuard?.(false);
 
@@ -308,12 +306,6 @@ export class DevSandboxScreen implements IGameScreen {
 
     const btnRanged = document.getElementById("btn-ranged");
     if (btnRanged) btnRanged.textContent = def.controls.fireLabel;
-
-    const btnRun = document.getElementById("btn-run") as HTMLButtonElement | null;
-    if (btnRun) {
-      btnRun.disabled = charId !== "gipsy";
-      btnRun.style.opacity = charId === "gipsy" ? "" : "0.45";
-    }
   }
 
   private syncModeButtons(active: "idle" | "walk" | "run" | "turn" | "sidewalk"): void {

@@ -259,6 +259,14 @@ export class GipsyDanger implements ICharacter {
     return this.plasmaVfx.getMuzzleWorldRay(outPos, outDir);
   }
 
+  public getActiveBeamRay(outPos: Vector3, outDir: Vector3): boolean {
+    return this.plasmaVfx.isBeaming && this.plasmaVfx.getMuzzleWorldRay(outPos, outDir);
+  }
+
+  public setActiveBeamLength(dist: number): void {
+    this.plasmaVfx.setBeamLength(dist);
+  }
+
   /**
    * Translates and turns Gipsy Danger:
    * - Continuous Hold-to-Turn: if angle difference > 20° (0.35 rad), pivot march in-place at 0.80 rad/s (~27°/stomp)
@@ -286,8 +294,8 @@ export class GipsyDanger implements ICharacter {
 
       const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
       if (!elevation.isBlocked) {
-        this.meshes[0].position.x = newX;
-        this.meshes[0].position.z = newZ;
+        this.meshes[0].position.x = elevation.resolvedX ?? newX;
+        this.meshes[0].position.z = elevation.resolvedZ ?? newZ;
       }
       this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
       this.animator.stairFactor = elevation.stairFactor;
@@ -342,8 +350,8 @@ export class GipsyDanger implements ICharacter {
       const newZ = this.meshes[0].position.z + dir.z * 14.5 * moveScale * deltaTime;
       const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
       if (!elevation.isBlocked) {
-        this.meshes[0].position.x = newX;
-        this.meshes[0].position.z = newZ;
+        this.meshes[0].position.x = elevation.resolvedX ?? newX;
+        this.meshes[0].position.z = elevation.resolvedZ ?? newZ;
       }
       this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);
       this.animator.stairFactor = elevation.stairFactor;
@@ -396,8 +404,8 @@ export class GipsyDanger implements ICharacter {
 
     const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
     if (!elevation.isBlocked) {
-      this.meshes[0].position.x = newX;
-      this.meshes[0].position.z = newZ;
+      this.meshes[0].position.x = elevation.resolvedX ?? newX;
+      this.meshes[0].position.z = elevation.resolvedZ ?? newZ;
     }
 
     this.meshes[0].position.y = Scalar.Lerp(this.meshes[0].position.y, elevation.y, deltaTime * 8.0);

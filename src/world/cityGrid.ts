@@ -5,41 +5,55 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Vector3, Color3, Matrix, Quaternion } from "@babylonjs/core/Maths/math";
 import {
+  HARBOR_RAMP_START_Z,
+  JAEGER_COLLISION_RADIUS,
   SEABED_Y,
   WATER_SURFACE_Y,
   SEAWALL_DECK_Y,
   SEAWALL_Z,
 } from "./types";
+import {
+  getActiveCityLayout,
+  resolveBuildingCollision,
+  type ICityLayout,
+} from "./cityLayout";
 
 export interface IGroundElevation {
   y: number;
   stairFactor: number;
   isBlocked: boolean;
+  resolvedX?: number;
+  resolvedZ?: number;
 }
 
 /**
- * Calculates surface height and stair climbing factor for locomotion
+ * Calculates full-width harbor ramp elevation and resolves smooth sliding against intact city buildings.
  */
-export function getGroundElevation(x: number, z: number, currentY: number = 0): IGroundElevation {
+export function getGroundElevation(x: number, z: number, _currentY: number = 0): IGroundElevation {
+  let rx = x;
+  let rz = z;
+
+  const layout = getActiveCityLayout();
+  if (layout && z <= SEAWALL_Z + JAEGER_COLLISION_RADIUS) {
+    const resolved = resolveBuildingCollision(layout, x, z, JAEGER_COLLISION_RADIUS);
+    rx = resolved.x;
+    rz = resolved.z;
+  }
+
   // 1. Elevated City Deck (Z <= -45m)
-  if (z <= SEAWALL_Z) {
-    return { y: SEAWALL_DECK_Y, stairFactor: 0.0, isBlocked: false };
+  if (rz <= SEAWALL_Z) {
+    return { y: SEAWALL_DECK_Y, stairFactor: 0.0, isBlocked: false, resolvedX: rx, resolvedZ: rz };
   }
 
-  // 2. Central Ocean-to-Land Stairs Zone (X in [-22m, 22m], Z in [-45m, -20m])
-  if (Math.abs(x) <= 22.0 && z > -45.0 && z <= -20.0) {
-    const progress = (-20.0 - z) / 25.0; // 0.0 at Z = -20m, 1.0 at Z = -45m
+  // 2. Full-Width Sloped Harbor Ramp (Z from -10m seabed up to -45m city crest across entire X width)
+  if (rz <= HARBOR_RAMP_START_Z) {
+    const progress = (HARBOR_RAMP_START_Z - rz) / (HARBOR_RAMP_START_Z - SEAWALL_Z);
     const targetY = progress * SEAWALL_DECK_Y;
-    return { y: targetY, stairFactor: 1.0, isBlocked: false };
+    return { y: targetY, stairFactor: 0.85, isBlocked: false, resolvedX: rx, resolvedZ: rz };
   }
 
-  // 3. Seawall Collision (Outside the stairs slipway, 14m sheer wall blocks bipedal passage)
-  if (Math.abs(x) > 22.0 && z < -42.0 && currentY < 12.0) {
-    return { y: SEABED_Y, stairFactor: 0.0, isBlocked: true };
-  }
-
-  // 4. Shallow Harbor Basin (Z > -45m)
-  return { y: SEABED_Y, stairFactor: 0.0, isBlocked: false };
+  // 3. Flat Harbor Basin (Z > -10m)
+  return { y: SEABED_Y, stairFactor: 0.0, isBlocked: false, resolvedX: rx, resolvedZ: rz };
 }
 
 export class CityGridManager {
@@ -48,13 +62,12 @@ export class CityGridManager {
   private beaconMaterial: StandardMaterial | null = null;
   private time: number = 0;
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, layout: ICityLayout) {
     this.createSeabed(scene);
     this.createWaterSurface(scene);
-    this.createSeawall(scene);
-    this.createOceanStairs(scene);
+    this.createHarborSlope(scene);
     this.createCityDeck(scene);
-    this.createRoadsAndSidewalks(scene);
+    this.createRoadsAndSidewalks(scene, layout);
     this.createDockContainers(scene);
     this.createWarningBeacons(scene);
     for (const m of this.meshes) {
@@ -95,90 +108,46 @@ export class CityGridManager {
     this.track(water, waterMat);
   }
 
-  private createSeawall(scene: Scene): void {
-    // Retaining wall flanks on left and right of the 44m central stair slipway
-    const leftWall = MeshBuilder.CreateBox("seawallLeft", { width: 578, height: SEAWALL_DECK_Y, depth: 8 }, scene);
-    leftWall.position.set(-311, SEAWALL_DECK_Y / 2, SEAWALL_Z - 4.0);
+  /**
+   * Continuous full-width concrete harbor slope rising smoothly from seabed (Y=0 at Z=-10)
+   * up to the city crest (Y=14 at Z=-45) so Jaegers can climb ashore at any X position.
+   */
+  private createHarborSlope(scene: Scene): void {
+    const run = HARBOR_RAMP_START_Z - SEAWALL_Z; // 35m
+    const rise = SEAWALL_DECK_Y - SEABED_Y;      // 14m
+    const rampLen = Math.hypot(run, rise);
+    const theta = Math.atan2(rise, run);
+    const thickness = 4.0;
 
-    const rightWall = MeshBuilder.CreateBox("seawallRight", { width: 578, height: SEAWALL_DECK_Y, depth: 8 }, scene);
-    rightWall.position.set(311, SEAWALL_DECK_Y / 2, SEAWALL_Z - 4.0);
+    const ramp = MeshBuilder.CreateBox(
+      "harborConcreteSlope",
+      { width: 1200, height: thickness, depth: rampLen },
+      scene
+    );
+    const midY = (SEABED_Y + SEAWALL_DECK_Y) * 0.5;
+    const midZ = (HARBOR_RAMP_START_Z + SEAWALL_Z) * 0.5;
+    ramp.position.set(
+      0,
+      midY - (thickness * 0.5) * Math.cos(theta),
+      midZ - (thickness * 0.5) * Math.sin(theta)
+    );
+    ramp.rotation.x = theta;
 
-    const wallMat = new StandardMaterial("seawallMat", scene);
-    wallMat.diffuseColor = new Color3(0.10, 0.12, 0.15);
-    wallMat.specularColor = new Color3(0.05, 0.06, 0.08);
-    leftWall.material = wallMat;
-    rightWall.material = wallMat;
-    this.track(leftWall, wallMat);
-    this.meshes.push(rightWall);
+    const rampMat = new StandardMaterial("harborSlopeMat", scene);
+    rampMat.diffuseColor = new Color3(0.12, 0.14, 0.18);
+    rampMat.specularColor = new Color3(0.07, 0.08, 0.11);
+    ramp.material = rampMat;
+    this.track(ramp, rampMat);
 
-    // Hazard striped lip beam on wall crests
-    const leftLip = MeshBuilder.CreateBox("seawallLipLeft", { width: 578, height: 0.4, depth: 1.6 }, scene);
-    leftLip.position.set(-311, SEAWALL_DECK_Y + 0.2, SEAWALL_Z);
-
-    const rightLip = MeshBuilder.CreateBox("seawallLipRight", { width: 578, height: 0.4, depth: 1.6 }, scene);
-    rightLip.position.set(311, SEAWALL_DECK_Y + 0.2, SEAWALL_Z);
+    // Hazard stripe along the top crest where the harbor slope meets the city avenue
+    const crestLip = MeshBuilder.CreateBox("harborCrestLip", { width: 1200, height: 0.35, depth: 1.8 }, scene);
+    crestLip.position.set(0, SEAWALL_DECK_Y + 0.12, SEAWALL_Z);
 
     const lipMat = new StandardMaterial("hazardLipMat", scene);
-    lipMat.diffuseColor = new Color3(0.65, 0.50, 0.08);
-    lipMat.emissiveColor = new Color3(0.18, 0.13, 0.02);
-    leftLip.material = lipMat;
-    rightLip.material = lipMat;
-    this.track(leftLip, lipMat);
-    this.meshes.push(rightLip);
-  }
-
-  /**
-   * 4 Colossal Stepped Concrete Terraces bridging Ocean (Y=0m) to City (Y=14m)
-   */
-  private createOceanStairs(scene: Scene): void {
-    const stairMat = new StandardMaterial("stairConcreteMat", scene);
-    stairMat.diffuseColor = new Color3(0.13, 0.15, 0.19);
-    stairMat.specularColor = new Color3(0.08, 0.09, 0.12);
-    this.materials.push(stairMat);
-
-    const edgeMat = new StandardMaterial("stairEdgeMat", scene);
-    edgeMat.diffuseColor = new Color3(0.75, 0.60, 0.10);
-    edgeMat.emissiveColor = new Color3(0.25, 0.20, 0.03);
-    this.materials.push(edgeMat);
-
-    const stepDepth = 6.25; // 4 steps x 6.25m = 25m total length (Z from -20m to -45m)
-    const stepWidth = 44.0; // 44m wide colossal Jaeger slipway
-
-    for (let i = 0; i < 4; i++) {
-      const stepHeight = (i + 1) * 3.5; // 3.5m, 7.0m, 10.5m, 14.0m
-      const stepZ = -20.0 - (i * stepDepth) - (stepDepth / 2); // Center of step
-
-      const step = MeshBuilder.CreateBox(
-        `oceanStairStep_${i}`,
-        { width: stepWidth, height: stepHeight, depth: stepDepth },
-        scene
-      );
-      step.position.set(0, stepHeight / 2, stepZ);
-      step.material = stairMat;
-      this.meshes.push(step);
-
-      // Warning marker stripe on step landing edge
-      const edge = MeshBuilder.CreateBox(
-        `stairEdge_${i}`,
-        { width: stepWidth, height: 0.05, depth: 0.6 },
-        scene
-      );
-      edge.position.set(0, stepHeight + 0.03, stepZ + (stepDepth / 2) - 0.3);
-      edge.material = edgeMat;
-      this.meshes.push(edge);
-    }
-
-    // Side guide retaining buttresses along X = +-22m
-    [-22.5, 22.5].forEach((sideX, idx) => {
-      const buttress = MeshBuilder.CreateBox(
-        `stairButtress_${idx}`,
-        { width: 1.8, height: 16.0, depth: 27.0 },
-        scene
-      );
-      buttress.position.set(sideX, 8.0, -32.5);
-      buttress.material = stairMat;
-      this.meshes.push(buttress);
-    });
+    lipMat.diffuseColor = new Color3(0.70, 0.54, 0.08);
+    lipMat.emissiveColor = new Color3(0.22, 0.16, 0.02);
+    crestLip.material = lipMat;
+    this.track(crestLip, lipMat);
   }
 
   private createCityDeck(scene: Scene): void {
@@ -193,32 +162,35 @@ export class CityGridManager {
     this.track(deck, deckMat);
   }
 
-  private createRoadsAndSidewalks(scene: Scene): void {
-    // 1. Sidewalk Pads (80m x 80m)
-    const padBase = MeshBuilder.CreateBox("sidewalkPadBase", { width: 80, height: 0.24, depth: 80 }, scene);
+  private createRoadsAndSidewalks(scene: Scene, layout: ICityLayout): void {
+    // 1. Merged Sidewalk Pads around 1x1, 2x1, 1x2, and 2x2 building blocks
+    const padBase = MeshBuilder.CreateBox("sidewalkPadBase", { width: 1, height: 0.24, depth: 1 }, scene);
     const padMat = new StandardMaterial("sidewalkPadMat", scene);
     padMat.diffuseColor = new Color3(0.14, 0.16, 0.20);
     padMat.specularColor = new Color3(0.06, 0.06, 0.08);
     padBase.material = padMat;
     this.track(padBase, padMat);
 
-    const blockX = [-312, -208, -104, 104, 208, 312];
-    const blockZ = [-104, -208, -312, -416];
     const padMatrices: number[] = [];
     const tempMat = new Matrix();
     const qIdentity = Quaternion.Identity();
-    const vScale = new Vector3(1, 1, 1);
+    const tmpScale = new Vector3();
+    const tmpPos = new Vector3();
 
-    blockX.forEach((x) => {
-      blockZ.forEach((z) => {
-        Matrix.ComposeToRef(vScale, qIdentity, new Vector3(x, SEAWALL_DECK_Y + 0.12, z), tempMat);
-        for (let f = 0; f < 16; f++) padMatrices.push(tempMat.m[f]);
-      });
-    });
-    padBase.thinInstanceSetBuffer("matrix", new Float32Array(padMatrices), 16);
+    for (const rect of layout.sidewalkRects) {
+      tmpScale.set(rect.width, 1, rect.depth);
+      tmpPos.set(rect.cx, SEAWALL_DECK_Y + 0.12, rect.cz);
+      Matrix.ComposeToRef(tmpScale, qIdentity, tmpPos, tempMat);
+      for (let f = 0; f < 16; f++) padMatrices.push(tempMat.m[f]);
+    }
+    if (padMatrices.length > 0) {
+      padBase.thinInstanceSetBuffer("matrix", new Float32Array(padMatrices), 16);
+    } else {
+      padBase.setEnabled(false);
+    }
 
-    // 2. Yellow Double Centerlines (including central middle line at X = 0 between the two sub-roads)
-    const stripeBase = MeshBuilder.CreateBox("roadYellowStripeBase", { width: 0.35, height: 0.04, depth: 10.0 }, scene);
+    // 2. Uniform Yellow Double Centerlines generated strictly from `1` (road) cells
+    const stripeBase = MeshBuilder.CreateBox("roadYellowStripeBase", { width: 0.32, height: 0.04, depth: 9.0 }, scene);
     const yellowMat = new StandardMaterial("yellowStripeMat", scene);
     yellowMat.diffuseColor = new Color3(0.85, 0.65, 0.08);
     yellowMat.emissiveColor = new Color3(0.40, 0.30, 0.04);
@@ -226,47 +198,50 @@ export class CityGridManager {
     this.track(stripeBase, yellowMat);
 
     const yellowMatrices: number[] = [];
-    // North-South centerlines: X = 0 (the middle line between the two sub-roads) and side avenues
-    const nsCenterlines = [-260, -156, 0, 156, 260];
-    nsCenterlines.forEach((x) => {
-      const zStart = x === 0 ? -48 : -60;
-      for (let z = zStart; z >= -450; z -= 14) {
-        [-0.28, 0.28].forEach((xOff) => {
-          Matrix.ComposeToRef(vScale, qIdentity, new Vector3(x + xOff, SEAWALL_DECK_Y + 0.03, z), tempMat);
-          for (let f = 0; f < 16; f++) yellowMatrices.push(tempMat.m[f]);
-        });
-      }
-    });
-
-    const ewAvenues = [-54, -156, -260, -364];
     const qRot90 = Quaternion.RotationYawPitchRoll(Math.PI / 2, 0, 0);
-    ewAvenues.forEach((z) => {
-      for (let x = -360; x <= 360; x += 14) {
-        [-0.28, 0.28].forEach((zOff) => {
-          Matrix.ComposeToRef(vScale, qRot90, new Vector3(x, SEAWALL_DECK_Y + 0.03, z + zOff), tempMat);
-          for (let f = 0; f < 16; f++) yellowMatrices.push(tempMat.m[f]);
-        });
+    const unitScale = new Vector3(1, 1, 1);
+    const halfCell = layout.cellSize * 0.5;
+
+    for (let r = 0; r < layout.rows; r++) {
+      for (let c = 0; c < layout.cols; c++) {
+        if (layout.grid[r][c] !== 1) continue;
+        const cx = layout.originX + c * layout.cellSize;
+        const cz = layout.originZ - r * layout.cellSize;
+
+        const roadN = r + 1 < layout.rows && layout.grid[r + 1][c] === 1;
+        const roadS = r - 1 >= 0 && layout.grid[r - 1][c] === 1;
+        const roadW = c - 1 >= 0 && layout.grid[r][c - 1] === 1;
+        const roadE = c + 1 < layout.cols && layout.grid[r][c + 1] === 1;
+
+        // Draw uniform double-yellow dashes along straight segments; leave intersections open
+        const isNsCorridor = (roadN || roadS) && !(roadW && roadE);
+        const isEwCorridor = (roadW || roadE) && !(roadN && roadS);
+
+        if (isNsCorridor) {
+          for (const zOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
+            for (const xOff of [-0.30, 0.30]) {
+              tmpPos.set(cx + xOff, SEAWALL_DECK_Y + 0.03, cz + zOff);
+              Matrix.ComposeToRef(unitScale, qIdentity, tmpPos, tempMat);
+              for (let f = 0; f < 16; f++) yellowMatrices.push(tempMat.m[f]);
+            }
+          }
+        } else if (isEwCorridor) {
+          for (const xOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
+            for (const zOff of [-0.30, 0.30]) {
+              tmpPos.set(cx + xOff, SEAWALL_DECK_Y + 0.03, cz + zOff);
+              Matrix.ComposeToRef(unitScale, qRot90, tmpPos, tempMat);
+              for (let f = 0; f < 16; f++) yellowMatrices.push(tempMat.m[f]);
+            }
+          }
+        }
       }
-    });
+    }
 
-    stripeBase.thinInstanceSetBuffer("matrix", new Float32Array(yellowMatrices), 16);
-
-    // 3. White Dashed Lane Dividers on the Sub-Roads (X = -52m and X = +52m)
-    const whiteStripeBase = MeshBuilder.CreateBox("roadWhiteStripeBase", { width: 0.22, height: 0.04, depth: 4.5 }, scene);
-    const whiteMat = new StandardMaterial("whiteStripeMat", scene);
-    whiteMat.diffuseColor = new Color3(0.85, 0.85, 0.88);
-    whiteMat.emissiveColor = new Color3(0.35, 0.35, 0.38);
-    whiteStripeBase.material = whiteMat;
-    this.track(whiteStripeBase, whiteMat);
-
-    const whiteMatrices: number[] = [];
-    [-52, 52].forEach((x) => {
-      for (let z = -55; z >= -450; z -= 9) {
-        Matrix.ComposeToRef(vScale, qIdentity, new Vector3(x, SEAWALL_DECK_Y + 0.03, z), tempMat);
-        for (let f = 0; f < 16; f++) whiteMatrices.push(tempMat.m[f]);
-      }
-    });
-    whiteStripeBase.thinInstanceSetBuffer("matrix", new Float32Array(whiteMatrices), 16);
+    if (yellowMatrices.length > 0) {
+      stripeBase.thinInstanceSetBuffer("matrix", new Float32Array(yellowMatrices), 16);
+    } else {
+      stripeBase.setEnabled(false);
+    }
   }
 
   private createDockContainers(scene: Scene): void {
@@ -290,16 +265,15 @@ export class CityGridManager {
     const qIdentity = Quaternion.Identity();
     const vScale = new Vector3(1, 1, 1);
 
-    const zBands = [-52, -58, -66];
-    for (let x = -160; x <= 160; x += 15) {
-      if (Math.abs(x) < 25) continue; // Keep central 50m stair slipway clear
-
+    // Park shipping containers on the outer harbor flanks outside the city road grid
+    const flankXs = [-390, -370, -350, 350, 370, 390];
+    const zBands = [-54, -62, -70];
+    for (const x of flankXs) {
       zBands.forEach((z, bIdx) => {
-        const stackHeight = 2 + Math.floor(Math.sin(x * 0.1 + bIdx) * 1.5 + 1.5);
+        const stackHeight = 2 + ((Math.abs(x) + bIdx) % 3);
         for (let tier = 0; tier < stackHeight; tier++) {
           const posY = SEAWALL_DECK_Y + 1.3 + tier * 2.6;
           Matrix.ComposeToRef(vScale, qIdentity, new Vector3(x, posY, z), tempMat);
-
           const targetList = (tier + bIdx + Math.abs(x)) % 2 === 0 ? blueMatrices : redMatrices;
           for (let f = 0; f < 16; f++) targetList.push(tempMat.m[f]);
         }
@@ -317,16 +291,11 @@ export class CityGridManager {
     this.beaconMaterial = beaconMat;
     this.materials.push(beaconMat);
 
-    const beaconPositions = [
-      new Vector3(-240, SEAWALL_DECK_Y + 12, SEAWALL_Z),
-      new Vector3(-90, SEAWALL_DECK_Y + 12, SEAWALL_Z),
-      new Vector3(90, SEAWALL_DECK_Y + 12, SEAWALL_Z),
-      new Vector3(240, SEAWALL_DECK_Y + 12, SEAWALL_Z),
-    ];
-
-    beaconPositions.forEach((pos, idx) => {
-      const pole = MeshBuilder.CreateCylinder(`beaconMast_${idx}`, { diameter: 0.6, height: 12 }, scene);
-      pole.position.set(pos.x, pos.y - 6, pos.z);
+    const beaconXs = [-288, -144, 0, 144, 288];
+    beaconXs.forEach((bx, idx) => {
+      const pos = new Vector3(bx, SEAWALL_DECK_Y + 10, SEAWALL_Z);
+      const pole = MeshBuilder.CreateCylinder(`beaconMast_${idx}`, { diameter: 0.6, height: 10 }, scene);
+      pole.position.set(pos.x, pos.y - 5, pos.z);
       const poleMat = new StandardMaterial(`mastMat_${idx}`, scene);
       poleMat.diffuseColor = new Color3(0.2, 0.22, 0.25);
       pole.material = poleMat;
