@@ -1,23 +1,23 @@
 import type { ObsidianFuryRig } from "../rig";
 
-export const DODGE_DURATION = 1.35;
-const DODGE_PLANT_AT = 0.36;
-const DODGE_TRAVEL_END = 0.82;
+export const DODGE_DURATION = 1.15;
+const DODGE_PLANT_AT = 0.20;
+const DODGE_TRAVEL_END = 0.80;
 const DODGE_SURGE_WINDOW = DODGE_TRAVEL_END - DODGE_PLANT_AT;
-const DODGE_PEAK_SPEED = 46.0;
+const DODGE_PEAK_SPEED = 64.0;
 
-const DODGE_SLIP_HOLD_START = 0.30;
-const DODGE_SLIP_HOLD_END = 0.72;
-const DODGE_PELVIS_DIP = -0.20;
-const DODGE_TORSO_LEAN_ROLL = 0.09;
+const DODGE_SLIP_HOLD_START = 0.20;
+const DODGE_SLIP_HOLD_END = 0.74;
+const DODGE_PELVIS_DIP = -0.28;
+const DODGE_TORSO_LEAN_ROLL = 0.11;
 const DODGE_HEAD_COUNTER_YAW = 0.42;
 
-const DODGE_LEAD_FLARE = 0.32;
-const DODGE_STEP_HIP_LIFT = 0.24;
-const DODGE_STEP_KNEE_FLEX = 0.44;
-const DODGE_BASE_STANCE_HIP = 0.06;
-const DODGE_BASE_STANCE_KNEE = -0.16;
-const DODGE_BASE_ADDUCTION = -0.05;
+const DODGE_LEAD_FLARE = 0.60;
+const DODGE_STEP_HIP_LIFT = 0.28;
+const DODGE_STEP_KNEE_FLEX = 0.52;
+const DODGE_BASE_STANCE_HIP = 0.08;
+const DODGE_BASE_STANCE_KNEE = -0.20;
+const DODGE_BASE_ADDUCTION = -0.02;
 
 const smoothstep = (x: number): number => {
   const t = Math.max(0, Math.min(1, x));
@@ -84,8 +84,8 @@ export function evaluateDodge(
   const lLift = !isRight ? leadLift : trailLift;
   const rLift = isRight ? leadLift : trailLift;
 
-  const lOut = DODGE_BASE_ADDUCTION + (!isRight ? leadFlare : 0);
-  const rOut = DODGE_BASE_ADDUCTION + (isRight ? leadFlare : 0);
+  const lOut = DODGE_BASE_ADDUCTION + slipCurve * 0.08 + (!isRight ? leadFlare : 0);
+  const rOut = DODGE_BASE_ADDUCTION + slipCurve * 0.08 + (isRight ? leadFlare : 0);
 
   const lHip = lLift * DODGE_STEP_HIP_LIFT + DODGE_BASE_STANCE_HIP * slipCurve;
   const lKnee = -lLift * DODGE_STEP_KNEE_FLEX + DODGE_BASE_STANCE_KNEE * slipCurve;

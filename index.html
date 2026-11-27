@@ -106,6 +106,122 @@
       font-size: 11px;
       line-height: 1.4;
     }
+    #ui-overlay.collapsed {
+      display: none;
+    }
+    #player-hp-hud {
+      display: none;
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      z-index: 22;
+      width: 310px;
+      padding: 10px 14px;
+      background: rgba(10, 16, 28, 0.92);
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      border-radius: 8px;
+      color: #f1f5f9;
+      pointer-events: none;
+      contain: layout paint style;
+      transform: translateZ(0);
+    }
+    #player-hp-hud.low-hp {
+      border-color: #ef4444;
+      box-shadow: 0 0 16px rgba(239, 68, 68, 0.85);
+    }
+    .hp-hud-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .hp-track {
+      width: 100%;
+      height: 14px;
+      background: #1e293b;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    #player-hp-fill {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #0284c7, #38bdf8);
+      transform-origin: left center;
+      will-change: transform;
+    }
+    #player-hp-hud.low-hp #player-hp-fill {
+      background: linear-gradient(90deg, #b91c1c, #ef4444);
+    }
+    #enemy-hp-hud {
+      display: none;
+      position: absolute;
+      left: 0;
+      top: 0;
+      z-index: 21;
+      width: 150px;
+      margin-left: -75px;
+      margin-top: -28px;
+      padding: 4px 6px;
+      background: rgba(10, 16, 28, 0.88);
+      border: 1px solid rgba(249, 115, 22, 0.65);
+      border-radius: 5px;
+      pointer-events: none;
+      will-change: transform;
+      contain: layout paint style;
+    }
+    #enemy-hp-name {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #fdba74;
+      text-align: center;
+      margin-bottom: 3px;
+    }
+    #enemy-hp-track {
+      width: 100%;
+      height: 7px;
+      background: #1e293b;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    #enemy-hp-fill {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #ea580c, #f97316);
+      transform-origin: left center;
+      will-change: transform;
+    }
+    #match-result-modal {
+      display: none;
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 35;
+      min-width: 280px;
+      padding: 24px 28px;
+      background: rgba(10, 16, 28, 0.96);
+      border: 2px solid #38bdf8;
+      border-radius: 10px;
+      text-align: center;
+      color: #f8fafc;
+    }
+    #match-result-title {
+      margin: 0 0 6px 0;
+      font-size: 26px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+    #match-result-sub {
+      margin: 0 0 18px 0;
+      font-size: 13px;
+      color: #94a3b8;
+    }
   </style>
 </head>
 <body>
@@ -144,6 +260,26 @@
     </div>
   </div>
   <div id="viewport-wrap">
+    <div id="player-hp-hud">
+      <div class="hp-hud-row">
+        <span id="player-hp-name">Gipsy Danger</span>
+        <span id="player-hp-text">1000 / 1000</span>
+      </div>
+      <div class="hp-track"><div id="player-hp-fill"></div></div>
+    </div>
+    <div id="enemy-hp-hud">
+      <div id="enemy-hp-name">Obsidian Fury</div>
+      <div id="enemy-hp-track"><div id="enemy-hp-fill"></div></div>
+    </div>
+    <div id="match-result-modal">
+      <h2 id="match-result-title">VICTORY</h2>
+      <p id="match-result-sub">Enemy Jaeger neutralized.</p>
+      <div style="display: flex; gap: 10px; justify-content: center;">
+        <button id="btn-next-fight" class="active" style="padding: 8px 16px; font-size: 13px;">Next fight</button>
+        <button id="btn-exit-arena" style="padding: 8px 16px; font-size: 13px;">Exit</button>
+      </div>
+    </div>
+    <button id="btn-toggle-sidebar" style="position: absolute; top: 16px; right: 98px; z-index: 25; padding: 5px 10px; font-size: 11px; background: #0a101c; border: 1px solid rgba(56, 189, 248, 0.25);">Hide Panel</button>
     <div id="fps-counter" class="badge" style="position: absolute; top: 16px; right: 16px; z-index: 20; font-family: monospace; font-size: 13px; padding: 6px 10px; background: #0a101c; border: 1px solid rgba(56, 189, 248, 0.25); contain: layout paint style;">-- FPS</div>
     <div id="plasma-reticle" style="display: none; position: absolute; left: 0; top: 0; width: 8px; height: 8px; margin: -6px 0 0 -6px; border-radius: 50%; background: #38bdf8; border: 2px solid #0a101c; pointer-events: none; will-change: transform; z-index: 25;"></div>
     <canvas id="renderCanvas"></canvas>

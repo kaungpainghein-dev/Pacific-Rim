@@ -219,6 +219,22 @@ export class DevSandboxScreen implements IGameScreen {
         }
       );
 
+      if ("onMissileHitCheck" in player) {
+        (player as { onMissileHitCheck?: (prev: Vector3, curr: Vector3, outHit: Vector3) => boolean }).onMissileHitCheck = (
+          prev,
+          curr,
+          outHit
+        ) => {
+          if (curr.y <= 0.5) {
+            const denom = prev.y - curr.y;
+            const t = Math.abs(denom) > 1e-4 ? Math.max(0, Math.min(1, (prev.y - 0.5) / denom)) : 1;
+            Vector3.LerpToRef(prev, curr, t, outHit);
+            return true;
+          }
+          return false;
+        };
+      }
+
       this.syncCharacterUi();
       this.baseCameraTarget.set(0, 44, 0);
       this.camera.target.copyFrom(this.baseCameraTarget);

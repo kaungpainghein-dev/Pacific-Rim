@@ -101,15 +101,15 @@ export class TrafficManager {
         const side = (r + c) % 4 === 0 ? 1 : -1;
         if (isNs) {
           this.vehicles.push({
-            x: cx + side * 6.5,
-            z: cz + ((r % 3) - 1) * 10,
+            x: cx + side * 10.0,
+            z: cz + ((r % 3) - 1) * 12,
             isTaxi: (r + c) % 3 === 0,
             yaw: side > 0 ? 0 : Math.PI,
           });
         } else {
           this.vehicles.push({
-            x: cx + ((c % 3) - 1) * 10,
-            z: cz + side * 6.5,
+            x: cx + ((c % 3) - 1) * 12,
+            z: cz + side * 10.0,
             isTaxi: (r + c) % 3 === 0,
             yaw: side > 0 ? Math.PI / 2 : -Math.PI / 2,
           });

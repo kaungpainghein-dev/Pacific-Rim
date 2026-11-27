@@ -21,7 +21,7 @@ import {
 import { ObsidianFuryRig } from "./rig";
 import { ObsidianFuryAnimator } from "./animator";
 import { getTurnRootFactor } from "./animations/turn";
-import { ObsidianVfx } from "./vfx/obsidianVfx";
+import { ObsidianVfx, type MissileHitTest } from "./vfx/obsidianVfx";
 
 export interface IObsidianFuryLoadOptions {
   onProgress?: (pct: number) => void;
@@ -41,7 +41,7 @@ export class ObsidianFury implements ICharacter {
   public readonly animator: ObsidianFuryAnimator;
   public readonly vfx: ObsidianVfx;
   public onShoulderMissileFire?: () => void;
-  public onMissileHitCheck?: (pos: Vector3) => boolean;
+  public onMissileHitCheck?: MissileHitTest = undefined;
 
   private readonly rootMesh: Mesh;
   private readonly visualOffset: TransformNode;
@@ -295,6 +295,10 @@ export class ObsidianFury implements ICharacter {
 
   public get isDodging(): boolean {
     return this.animator.isDodging;
+  }
+
+  public get isDodgeInvulnerable(): boolean {
+    return this.animator.isDodgeInvulnerable;
   }
 
   public get position(): Vector3 {

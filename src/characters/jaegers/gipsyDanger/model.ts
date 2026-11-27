@@ -224,6 +224,10 @@ export class GipsyDanger implements ICharacter {
     return this.animator.isDodging;
   }
 
+  public get isDodgeInvulnerable(): boolean {
+    return this.animator.isDodgeInvulnerable;
+  }
+
   public get position(): Vector3 {
     return this.meshes[0].position;
   }
@@ -332,22 +336,28 @@ export class GipsyDanger implements ICharacter {
       const fwdDot = dir.x * (-Math.sin(lockFacingYaw)) + dir.z * (-Math.cos(lockFacingYaw));
       const rightDot = dir.x * (-Math.cos(lockFacingYaw)) + dir.z * Math.sin(lockFacingYaw);
 
-      if (Math.abs(rightDot) > Math.abs(fwdDot) + 0.1) {
+      const isStrafe = Math.abs(rightDot) > Math.abs(fwdDot) + 0.1;
+      const isForwardSprint = !isStrafe && fwdDot >= 0 && this.animator.isRunMode;
+
+      if (isStrafe) {
         // Lightweight lower-body sideWalk for A/D strafing
         this.animator.walkDirection = 1;
         this.animator.setStrafeDirection(rightDot >= 0 ? 1 : -1);
       } else {
-        // Reverse walk cycle when backing up (S)
+        // Forward run when sprint (Q) is active, or walk/reverse-walk otherwise
         this.animator.setStrafeDirection(0);
         this.animator.walkDirection = fwdDot >= 0 ? 1 : -1;
       }
-      if (this.animator.mode !== "walk") {
-        this.animator.mode = "walk";
+
+      const targetMode: CharacterMode = isForwardSprint ? "run" : "walk";
+      if (this.animator.mode !== targetMode) {
+        this.animator.mode = targetMode;
       }
 
-      const moveScale = this.animator.getSideWalkMoveFactor();
-      const newX = this.meshes[0].position.x + dir.x * 14.5 * moveScale * deltaTime;
-      const newZ = this.meshes[0].position.z + dir.z * 14.5 * moveScale * deltaTime;
+      const moveScale = isForwardSprint ? 1 : this.animator.getSideWalkMoveFactor();
+      const baseSpeed = isForwardSprint ? 34.0 : this.animator.isRunMode ? 22.0 : 14.5;
+      const newX = this.meshes[0].position.x + dir.x * baseSpeed * moveScale * deltaTime;
+      const newZ = this.meshes[0].position.z + dir.z * baseSpeed * moveScale * deltaTime;
       const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
       if (!elevation.isBlocked) {
         this.meshes[0].position.x = elevation.resolvedX ?? newX;

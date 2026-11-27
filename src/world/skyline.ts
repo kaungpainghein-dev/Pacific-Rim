@@ -57,9 +57,9 @@ export class SkylineManager {
     this.material.emissiveTexture = this.windowTexture;
     this.material.specularColor = new Color3(0.35, 0.45, 0.55);
 
-    this.lowRise = this.createTowerMesh("tower_lowRise", 36, 76, 2.2, scene);
-    this.midRise = this.createTowerMesh("tower_midRise", 40, 98, 2.8, scene);
-    this.highRise = this.createTowerMesh("tower_highRise", 42, 148, 4.2, scene);
+    this.lowRise = this.createTowerMesh("tower_lowRise", 38, 76, 2.2, scene);
+    this.midRise = this.createTowerMesh("tower_midRise", 42, 98, 2.8, scene);
+    this.highRise = this.createTowerMesh("tower_highRise", 44, 148, 4.2, scene);
 
     // Pooled crushed-rubble slab revealed once a building collapses
     this.rubbleMaterial = new StandardMaterial("skylineRubbleMat", scene);
@@ -233,6 +233,30 @@ export class SkylineManager {
   }
 
   /**
+   * Returns the distance to the nearest intact building intersected along the ray, or null if clear.
+   */
+  public findNearestBuildingAlongRay(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    maxDist: number,
+    beamRadius: number
+  ): number | null {
+    let bestDist = Infinity;
+    for (const b of this.layout.buildings) {
+      if (b.destroyed) continue;
+      const hitDist = rayHitsBuilding3D(b, ox, oy, oz, dx, dy, dz, maxDist, beamRadius);
+      if (hitDist !== null && hitDist < bestDist) {
+        bestDist = hitDist;
+      }
+    }
+    return Number.isFinite(bestDist) ? bestDist : null;
+  }
+
+  /**
    * Finds only the single nearest intact building along the beam ray and damages it (no penetration).
    */
   public damageAlongRay(
@@ -273,29 +297,74 @@ export class SkylineManager {
   }
 
   /**
+   * Swept 3D segment check for a projectile against intact buildings, returning nearest building + normalized hitT.
+   */
+  public findBuildingSegmentHit(
+    prevPos: { x: number; y: number; z: number },
+    currPos: { x: number; y: number; z: number },
+    radius: number
+  ): { building: IBuildingData; hitT: number } | null {
+    const dx = currPos.x - prevPos.x;
+    const dy = currPos.y - prevPos.y;
+    const dz = currPos.z - prevPos.z;
+    const segLen = Math.hypot(dx, dy, dz);
+    if (segLen < 1e-5) {
+      for (const b of this.layout.buildings) {
+        if (b.destroyed) continue;
+        if (
+          currPos.x >= b.cx - b.halfW - radius &&
+          currPos.x <= b.cx + b.halfW + radius &&
+          currPos.z >= b.cz - b.halfD - radius &&
+          currPos.z <= b.cz + b.halfD + radius &&
+          currPos.y >= b.baseY &&
+          currPos.y <= b.baseY + b.height + radius
+        ) {
+          return { building: b, hitT: 0 };
+        }
+      }
+      return null;
+    }
+
+    const ux = dx / segLen;
+    const uy = dy / segLen;
+    const uz = dz / segLen;
+    let bestB: IBuildingData | null = null;
+    let bestDist = Infinity;
+
+    for (const b of this.layout.buildings) {
+      if (b.destroyed) continue;
+      const dist = rayHitsBuilding3D(b, prevPos.x, prevPos.y, prevPos.z, ux, uy, uz, segLen, radius);
+      if (dist !== null && dist < bestDist) {
+        bestDist = dist;
+        bestB = b;
+      }
+    }
+    return bestB ? { building: bestB, hitT: bestDist / segLen } : null;
+  }
+
+  /**
+   * Applies damage to a single building and collapses it if HP hits zero.
+   */
+  public damageBuilding(b: IBuildingData, damage: number): boolean {
+    if (b.destroyed) return false;
+    b.hp -= damage;
+    if (b.hp <= 0) {
+      const touched = new Set<BuildingArchetype>();
+      this.collapseBuilding(b, touched);
+      this.flushArchetypeBuffers(touched);
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Checks a projectile position against intact buildings and damages/collapses on impact.
    */
   public hitTestMissile(x: number, y: number, z: number, radius: number, damage: number): boolean {
-    for (const b of this.layout.buildings) {
-      if (b.destroyed) continue;
-      if (
-        x >= b.cx - b.halfW - radius &&
-        x <= b.cx + b.halfW + radius &&
-        z >= b.cz - b.halfD - radius &&
-        z <= b.cz + b.halfD + radius &&
-        y >= SEAWALL_DECK_Y &&
-        y <= SEAWALL_DECK_Y + b.height + radius
-      ) {
-        b.hp -= damage;
-        if (b.hp <= 0) {
-          const touched = new Set<BuildingArchetype>();
-          this.collapseBuilding(b, touched);
-          this.flushArchetypeBuffers(touched);
-        }
-        return true;
-      }
-    }
-    return false;
+    const hit = this.findBuildingSegmentHit({ x, y, z }, { x, y, z }, radius);
+    if (!hit) return false;
+    this.damageBuilding(hit.building, damage);
+    return true;
   }
 
   private collapseBuilding(b: IBuildingData, touchedArchetypes: Set<BuildingArchetype>): void {

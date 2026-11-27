@@ -16,8 +16,8 @@ const DETECT_RANGE = 280;
 const DROP_AGGRO_RANGE = 360;
 const RADAR_SCAN_INTERVAL = 0.30; // ~3.3 Hz coarse radar/A* refresh
 
-const TOO_CLOSE_DIST = 24;
-const SLASH_RANGE = 40;
+const TOO_CLOSE_DIST = 29;
+const SLASH_RANGE = 44;
 const ROCKET_MIN_RANGE = 95;
 const ROCKET_MAX_RANGE = 200;
 
@@ -198,7 +198,7 @@ export class JaegerBotController {
       if (this.canUseAction("guard", 1.0) && Math.random() < 0.72) {
         this.disarmRangedIfOpen();
         this.spendAction("guard");
-        this.guardHoldTimer = 0.70 + Math.random() * 0.25;
+        this.guardHoldTimer = 1.35 + Math.random() * 0.25;
         this.bot.setGuard?.(true);
       }
     }
@@ -262,7 +262,7 @@ export class JaegerBotController {
     const preferredSide: -1 | 1 = lateral < 0 ? 1 : -1;
 
     this.pendingDodgeDir = pickSafeDodgeSide(this.bot.position, botYaw, preferredSide);
-    this.pendingDodgeDelay = 0.14;
+    this.pendingDodgeDelay = 0.07;
   }
 
   private updatePatrol(deltaTime: number): void {

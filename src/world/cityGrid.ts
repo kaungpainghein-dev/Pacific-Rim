@@ -266,7 +266,7 @@ export class CityGridManager {
     const vScale = new Vector3(1, 1, 1);
 
     // Park shipping containers on the outer harbor flanks outside the city road grid
-    const flankXs = [-390, -370, -350, 350, 370, 390];
+    const flankXs = [-420, -400, -382, 382, 400, 420];
     const zBands = [-54, -62, -70];
     for (const x of flankXs) {
       zBands.forEach((z, bIdx) => {
@@ -291,7 +291,7 @@ export class CityGridManager {
     this.beaconMaterial = beaconMat;
     this.materials.push(beaconMat);
 
-    const beaconXs = [-288, -144, 0, 144, 288];
+    const beaconXs = [-336, -168, 0, 168, 336];
     beaconXs.forEach((bx, idx) => {
       const pos = new Vector3(bx, SEAWALL_DECK_Y + 10, SEAWALL_Z);
       const pole = MeshBuilder.CreateCylinder(`beaconMast_${idx}`, { diameter: 0.6, height: 10 }, scene);

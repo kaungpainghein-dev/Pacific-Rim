@@ -8,9 +8,30 @@ import { Color3, Quaternion, Vector3 } from "@babylonjs/core/Maths/math";
 import type { ObsidianFuryRig } from "../rig";
 
 const MISSILE_POOL_SIZE = 4;
-const MISSILE_LIFETIME = 1.4;
+const MISSILE_LIFETIME = 1.6;
 const MISSILE_SPEED = 175;
 const TRAIL_PER_MISSILE = 4;
+const EXPLOSION_POOL_SIZE = 6;
+const SMOKE_PUFFS_PER_EXPLOSION = 4;
+const SPARKS_PER_EXPLOSION = 5;
+
+export type MissileHitTest = (prevPos: Vector3, currPos: Vector3, outHitPos: Vector3) => boolean;
+
+interface IExplosionParticle {
+  mesh: Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+interface IActiveExplosion {
+  active: boolean;
+  age: number;
+  duration: number;
+  core: Mesh;
+  smokePuffs: IExplosionParticle[];
+  sparks: IExplosionParticle[];
+}
 
 interface IActiveMissile {
   body: Mesh;
@@ -50,10 +71,17 @@ export class ObsidianVfx {
   private readonly missileBodyMat: StandardMaterial;
   private readonly missileGlowMat: StandardMaterial;
   private readonly trailMat: StandardMaterial;
+  private readonly explosionSmokeMat: StandardMaterial;
+  private readonly explosionCoreMat: StandardMaterial;
+  private readonly explosionSparkMat: StandardMaterial;
   private readonly missiles: IActiveMissile[] = [];
+  private readonly explosions: IActiveExplosion[] = [];
+  private nextExplosionIndex: number = 0;
 
   private readonly tmpQuat = new Quaternion();
   private readonly tmpDir = new Vector3();
+  private readonly tmpPrevPos = new Vector3();
+  private readonly tmpHitPos = new Vector3();
 
   constructor(scene: Scene, rig: ObsidianFuryRig) {
     this.rig = rig;
@@ -130,6 +158,54 @@ export class ObsidianVfx {
     this.missileGlowMat = makeGlowMat("obsidianMissileGlowMat", scene, new Color3(2.8, 0.85, 0.12), 0.96);
     this.trailMat = makeGlowMat("obsidianMissileTrailMat", scene, new Color3(1.6, 0.48, 0.10), 0.55);
 
+    this.explosionSmokeMat = new StandardMaterial("obsidianExpSmokeMat", scene);
+    this.explosionSmokeMat.diffuseColor = new Color3(0.14, 0.14, 0.16);
+    this.explosionSmokeMat.emissiveColor = new Color3(0.06, 0.04, 0.04);
+    this.explosionSmokeMat.specularColor = Color3.Black();
+    this.explosionSmokeMat.alpha = 0.86;
+    this.explosionSmokeMat.alphaMode = Constants.ALPHA_COMBINE;
+
+    // Small, warm-orange inner fire burst & embers (kept controlled so they illuminate from inside the smoke)
+    this.explosionCoreMat = makeGlowMat("obsidianExpCoreMat", scene, new Color3(1.65, 0.55, 0.08), 0.90);
+    this.explosionSparkMat = makeGlowMat("obsidianExpSparkMat", scene, new Color3(1.45, 0.45, 0.08), 0.85);
+
+    for (let i = 0; i < EXPLOSION_POOL_SIZE; i++) {
+      const core = MeshBuilder.CreateSphere(`obsidianExpCore_${i}`, { diameter: 2.0, segments: 8 }, scene);
+      core.material = this.explosionCoreMat;
+      core.alwaysSelectAsActiveMesh = true;
+      core.isPickable = false;
+      core.setEnabled(false);
+
+      const smokePuffs: IExplosionParticle[] = [];
+      for (let p = 0; p < SMOKE_PUFFS_PER_EXPLOSION; p++) {
+        const puff = MeshBuilder.CreateSphere(`obsidianExpSmoke_${i}_${p}`, { diameter: 4.0, segments: 8 }, scene);
+        puff.material = this.explosionSmokeMat;
+        puff.alwaysSelectAsActiveMesh = true;
+        puff.isPickable = false;
+        puff.setEnabled(false);
+        smokePuffs.push({ mesh: puff, vx: 0, vy: 0, vz: 0 });
+      }
+
+      const sparks: IExplosionParticle[] = [];
+      for (let s = 0; s < SPARKS_PER_EXPLOSION; s++) {
+        const spark = MeshBuilder.CreateBox(`obsidianExpSpark_${i}_${s}`, { size: 0.55 }, scene);
+        spark.material = this.explosionSparkMat;
+        spark.alwaysSelectAsActiveMesh = true;
+        spark.isPickable = false;
+        spark.setEnabled(false);
+        sparks.push({ mesh: spark, vx: 0, vy: 0, vz: 0 });
+      }
+
+      this.explosions.push({
+        active: false,
+        age: 0,
+        duration: 0.80,
+        core,
+        smokePuffs,
+        sparks,
+      });
+    }
+
     for (let i = 0; i < MISSILE_POOL_SIZE; i++) {
       const body = MeshBuilder.CreateCylinder(
         `obsidianMissile_${i}`,
@@ -205,12 +281,12 @@ export class ObsidianVfx {
     const centerY = muzzlePositions.length >= 2 ? (muzzlePositions[0].y + muzzlePositions[1].y) * 0.5 : 76;
     const centerZ = muzzlePositions.length >= 2 ? (muzzlePositions[0].z + muzzlePositions[1].z) * 0.5 : 0;
 
-    // Target zone 185m ahead with light gravity lead -> rockets streak level/straight across upper-chest height
+    // Target zone 185m ahead aimed into opposing Jaeger chest/torso height instead of skimming head
     const salvoOffsets = [
-      { sideM: -3.5, dropM: 2.0 },
-      { sideM: 3.5, dropM: 0.5 },
-      { sideM: -1.5, dropM: -2.5 },
-      { sideM: 1.5, dropM: -4.0 },
+      { sideM: -3.5, dropM: -6.0 },
+      { sideM: 3.5, dropM: -9.0 },
+      { sideM: -1.5, dropM: -12.0 },
+      { sideM: 1.5, dropM: -15.0 },
     ];
 
     for (let i = 0; i < this.missiles.length; i++) {
@@ -242,10 +318,48 @@ export class ObsidianVfx {
     }
   }
 
+  public spawnExplosion(pos: Vector3): void {
+    const exp = this.explosions[this.nextExplosionIndex];
+    this.nextExplosionIndex = (this.nextExplosionIndex + 1) % this.explosions.length;
+
+    exp.active = true;
+    exp.age = 0;
+    exp.core.position.copyFrom(pos);
+    exp.core.scaling.setAll(1.0);
+    exp.core.visibility = 1.0;
+    exp.core.setEnabled(true);
+
+    for (let p = 0; p < exp.smokePuffs.length; p++) {
+      const puff = exp.smokePuffs[p];
+      const ang = (p / exp.smokePuffs.length) * Math.PI * 2 + Math.random() * 0.6;
+      const offsetR = 1.2 + Math.random() * 1.4;
+      puff.vx = Math.cos(ang) * (5 + Math.random() * 5);
+      puff.vy = 8 + Math.random() * 7;
+      puff.vz = Math.sin(ang) * (5 + Math.random() * 5);
+      puff.mesh.position.set(pos.x + Math.cos(ang) * offsetR, pos.y + (Math.random() - 0.3) * 1.5, pos.z + Math.sin(ang) * offsetR);
+      puff.mesh.scaling.setAll(0.7);
+      puff.mesh.visibility = 0.85;
+      puff.mesh.setEnabled(true);
+    }
+
+    for (let i = 0; i < exp.sparks.length; i++) {
+      const sp = exp.sparks[i];
+      const ang = (i / exp.sparks.length) * Math.PI * 2 + Math.random() * 0.5;
+      const spd = 20 + Math.random() * 18;
+      sp.vx = Math.cos(ang) * spd;
+      sp.vy = 10 + Math.random() * 16;
+      sp.vz = Math.sin(ang) * spd;
+      sp.mesh.position.copyFrom(pos);
+      sp.mesh.scaling.setAll(1.0);
+      sp.mesh.visibility = 0.95;
+      sp.mesh.setEnabled(true);
+    }
+  }
+
   public update(
     deltaTime: number,
     missilePodWeight: number = 0,
-    onMissileHitCheck?: (pos: Vector3) => boolean
+    onMissileHitCheck?: MissileHitTest
   ): void {
     this.pulseTime += deltaTime;
     this.fireSurge = Math.max(0, this.fireSurge - deltaTime * 2.4);
@@ -261,6 +375,7 @@ export class ObsidianVfx {
     for (const m of this.missiles) {
       if (!m.active) continue;
       m.age += deltaTime;
+      this.tmpPrevPos.copyFrom(m.body.position);
 
       m.velocity.y -= 6.5 * deltaTime;
       m.body.position.addInPlaceFromFloats(
@@ -288,12 +403,62 @@ export class ObsidianVfx {
         }
       }
 
-      const hitObstacle = onMissileHitCheck ? onMissileHitCheck(m.body.position) : false;
-      if (hitObstacle || m.age >= MISSILE_LIFETIME || m.body.position.y <= 0.5) {
+      this.tmpHitPos.copyFrom(m.body.position);
+      const hitSurface = onMissileHitCheck
+        ? onMissileHitCheck(this.tmpPrevPos, m.body.position, this.tmpHitPos)
+        : m.body.position.y <= 0;
+
+      if (hitSurface || m.age >= MISSILE_LIFETIME) {
+        if (hitSurface) {
+          this.spawnExplosion(this.tmpHitPos);
+        }
         m.active = false;
         m.body.setEnabled(false);
         m.glow.setEnabled(false);
         for (const puff of m.trails) puff.setEnabled(false);
+      }
+    }
+
+    for (const exp of this.explosions) {
+      if (!exp.active) continue;
+      exp.age += deltaTime;
+      const t = Math.min(1, exp.age / exp.duration);
+
+      // Brief inner fire burst (0..0.24s) tucked inside expanding dark smoke
+      const fireT = Math.min(1, exp.age / 0.24);
+      if (fireT < 1) {
+        exp.core.scaling.setAll(1.0 + fireT * 1.3);
+        exp.core.visibility = (1 - fireT) * 0.92;
+      } else if (exp.core.isEnabled()) {
+        exp.core.setEnabled(false);
+      }
+
+      // Billowing dark smoke cloud lingers & rises slowly across 0.80s
+      const smokeScale = 0.7 + t * 2.1;
+      const smokeAlpha = t < 0.2 ? 0.85 : 0.85 * (1 - (t - 0.2) / 0.8);
+      for (const puff of exp.smokePuffs) {
+        puff.mesh.position.addInPlaceFromFloats(puff.vx * deltaTime, puff.vy * deltaTime, puff.vz * deltaTime);
+        puff.mesh.scaling.setAll(smokeScale);
+        puff.mesh.visibility = Math.max(0, smokeAlpha);
+      }
+
+      const sparkT = Math.min(1, exp.age / 0.45);
+      for (const sp of exp.sparks) {
+        if (sparkT >= 1) {
+          if (sp.mesh.isEnabled()) sp.mesh.setEnabled(false);
+          continue;
+        }
+        sp.vy -= 42 * deltaTime;
+        sp.mesh.position.addInPlaceFromFloats(sp.vx * deltaTime, sp.vy * deltaTime, sp.vz * deltaTime);
+        sp.mesh.scaling.setAll(Math.max(0.15, 1 - sparkT));
+        sp.mesh.visibility = 1 - sparkT;
+      }
+
+      if (t >= 1) {
+        exp.active = false;
+        exp.core.setEnabled(false);
+        for (const puff of exp.smokePuffs) puff.mesh.setEnabled(false);
+        for (const sp of exp.sparks) sp.mesh.setEnabled(false);
       }
     }
   }
@@ -302,6 +467,11 @@ export class ObsidianVfx {
     const meshes: Mesh[] = [...this.barrelGlows];
     for (const m of this.missiles) {
       meshes.push(m.glow, ...m.trails);
+    }
+    // Only inner fire core & embers bloom in GlowLayer; dark smoke puffs stay non-glowing
+    for (const exp of this.explosions) {
+      meshes.push(exp.core);
+      for (const sp of exp.sparks) meshes.push(sp.mesh);
     }
     return meshes;
   }
@@ -315,8 +485,16 @@ export class ObsidianVfx {
       m.glow.dispose();
       m.body.dispose();
     }
+    for (const exp of this.explosions) {
+      exp.core.dispose();
+      for (const puff of exp.smokePuffs) puff.mesh.dispose();
+      for (const sp of exp.sparks) sp.mesh.dispose();
+    }
     this.missileBodyMat.dispose();
     this.missileGlowMat.dispose();
     this.trailMat.dispose();
+    this.explosionSmokeMat.dispose();
+    this.explosionCoreMat.dispose();
+    this.explosionSparkMat.dispose();
   }
 }

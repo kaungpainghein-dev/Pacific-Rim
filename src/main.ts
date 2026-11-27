@@ -57,7 +57,7 @@ class PacificRimApp {
     // 2. Instantiate and initialize target screen
     let nextScreen: IGameScreen;
     if (screenId === "game") {
-      nextScreen = new GameArenaScreen(this.engine, this.canvas);
+      nextScreen = new GameArenaScreen(this.engine, this.canvas, () => void this.switchScreen("dev"));
     } else {
       nextScreen = new DevSandboxScreen(this.engine, this.canvas);
     }
@@ -71,9 +71,17 @@ class PacificRimApp {
   private initUI(): void {
     const btnDev = document.getElementById("btn-screen-dev");
     const btnGame = document.getElementById("btn-screen-game");
+    const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
+    const uiOverlay = document.getElementById("ui-overlay");
 
     btnDev?.addEventListener("click", () => this.switchScreen("dev"));
     btnGame?.addEventListener("click", () => this.switchScreen("game"));
+    btnToggleSidebar?.addEventListener("click", () => {
+      if (!uiOverlay || !btnToggleSidebar) return;
+      const collapsed = uiOverlay.classList.toggle("collapsed");
+      btnToggleSidebar.textContent = collapsed ? "Show Panel" : "Hide Panel";
+      this.engine.resize();
+    });
   }
 
   private updateUI(activeId: ScreenId): void {

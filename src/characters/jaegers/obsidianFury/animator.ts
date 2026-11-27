@@ -136,6 +136,10 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
     return this.isDodgingState;
   }
 
+  public get isDodgeInvulnerable(): boolean {
+    return this.isDodgingState && this.dodgeProgress >= 0.10 && this.dodgeProgress <= 0.80;
+  }
+
   public get dodgeVelocity(): number {
     return this.isDodgingState ? getDodgeLateralSpeed(this.dodgeProgress) : 0;
   }

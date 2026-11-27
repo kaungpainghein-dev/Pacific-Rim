@@ -11,8 +11,12 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 
 import { CharacterManager, type CharacterId } from "../characters/characterManager";
+import type { ICharacter } from "../characters/common/types";
 import { JaegerBotController } from "../ai/jaegerBot";
+import { CombatSystem } from "../combat/combatSystem";
+import type { CombatSide, MatchResult } from "../combat/types";
 import { HarborWorld } from "../world/harborWorld";
+import { getGroundElevation } from "../world/cityGrid";
 import { WATER_SURFACE_Y } from "../world/types";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
 
@@ -22,6 +26,11 @@ function yieldFrame(): Promise<void> {
 
 // Delay (seconds) after shoulder-aim weapon opens before shifting camera to right shoulder
 const AIM_CAMERA_DELAY = 0.15;
+// 3rd-person upper-back pivot (shoulder-blade height & subtle right offset like The 3rd Birthday)
+const BACK_PIVOT_UP = 64.0;
+const BACK_OFFSET_RIGHT = 12.0;
+const DEFAULT_TPS_RADIUS = 118;
+const DEFAULT_TPS_BETA = Math.PI / 2.25;
 
 export class GameArenaScreen implements IGameScreen {
   public readonly id: ScreenId = "game";
@@ -29,21 +38,24 @@ export class GameArenaScreen implements IGameScreen {
 
   private engine: Engine;
   private canvas: HTMLCanvasElement;
+  private readonly onExit?: () => void;
   private camera!: ArcRotateCamera;
   private readonly characterManager: CharacterManager;
   private enemyBot: JaegerBotController | null = null;
   private world: HarborWorld | null = null;
+  private combat: CombatSystem | null = null;
+  private isResetting: boolean = false;
 
   // Camera trauma shake & delayed over-the-shoulder aim camera state
   private cameraTrauma: number = 0;
-  private readonly baseCameraTarget: Vector3 = new Vector3(0, 42, 0);
+  private readonly baseCameraTarget: Vector3 = new Vector3(0, BACK_PIVOT_UP, 0);
   private aimDelayTimer: number = 0;
   private aimCameraBlend: number = 0;
   private aimCameraEngaged: boolean = false;
   private cameraTransitionTimer: number = 0;
-  private savedRadiusBeforeAim: number = 140;
-  private savedBetaBeforeAim: number = Math.PI / 2.5;
-  private preferredRadius: number = 140;
+  private savedRadiusBeforeAim: number = DEFAULT_TPS_RADIUS;
+  private savedBetaBeforeAim: number = DEFAULT_TPS_BETA;
+  private preferredRadius: number = DEFAULT_TPS_RADIUS;
   private cameraOccluded: boolean = false;
   private springBlocked: boolean = false;
   private springRayTimer: number = 0;
@@ -61,16 +73,34 @@ export class GameArenaScreen implements IGameScreen {
   private reticleEl: HTMLElement | null = null;
   private resizeObserver: Observer<AbstractEngine> | null = null;
   private beamImpactLocked: boolean = false;
+  private botBeamImpactLocked: boolean = false;
   private readonly updateFps: (deltaTime: number) => void;
 
-  constructor(engine: Engine, canvas: HTMLCanvasElement) {
+  // Cached combat HUD DOM elements & last rendered state to avoid per-frame DOM repaints
+  private playerHpHud: HTMLElement | null = null;
+  private playerHpName: HTMLElement | null = null;
+  private playerHpText: HTMLElement | null = null;
+  private playerHpFill: HTMLElement | null = null;
+  private enemyHpHud: HTMLElement | null = null;
+  private enemyHpName: HTMLElement | null = null;
+  private enemyHpFill: HTMLElement | null = null;
+  private matchModal: HTMLElement | null = null;
+  private matchTitle: HTMLElement | null = null;
+  private matchSub: HTMLElement | null = null;
+  private lastPlayerHp: number = -1;
+  private lastBotHp: number = -1;
+  private lastMatchResult: MatchResult | "" = "";
+
+  constructor(engine: Engine, canvas: HTMLCanvasElement, onExit?: () => void) {
     this.engine = engine;
     this.canvas = canvas;
+    this.onExit = onExit;
     this.updateFps = createFpsDetector(this.engine);
     this.scene = new Scene(this.engine);
     this.scene.skipPointerMovePicking = true;
     this.scene.doNotHandleCursors = true;
     this.reticleEl = document.getElementById("plasma-reticle");
+    this.cacheHudElements();
     this.syncViewportSize();
     this.resizeObserver = this.engine.onResizeObservable.add(() => this.syncViewportSize());
     this.characterManager = new CharacterManager(this.scene);
@@ -147,18 +177,23 @@ export class GameArenaScreen implements IGameScreen {
       }
 
       const camFacingYaw = Math.atan2(-camForward.x, -camForward.z);
-      const hasMoveInput = this.characterManager.handleMovement(deltaTime, camForward, camRight, {
-        lockFacingYaw: this.aimCameraBlend > 0.05 ? camFacingYaw : undefined,
-      });
+      const matchActive = this.combat?.matchResult === "playing";
+      const hasMoveInput = matchActive
+        ? this.characterManager.handleMovement(deltaTime, camForward, camRight, {
+            lockFacingYaw: this.aimCameraBlend > 0.05 ? camFacingYaw : undefined,
+          })
+        : false;
 
-      if (this.aimCameraBlend > 0.05 && (!hasMoveInput || player.isAttacking)) {
+      if (matchActive && this.aimCameraBlend > 0.05 && (!hasMoveInput || player.isAttacking)) {
         const rootYaw = player.rotation.y;
         const yawDiff = Math.atan2(Math.sin(camFacingYaw - rootYaw), Math.cos(camFacingYaw - rootYaw));
         player.rotation.y += yawDiff * Math.min(1, deltaTime * 10.0);
       }
 
-      const shoulderRight = (aimState?.shoulderOffsetRight ?? 30.0) * this.aimCameraBlend;
-      const shoulderUp = 42.0 + ((aimState?.shoulderOffsetUp ?? 78.0) - 42.0) * this.aimCameraBlend;
+      const shoulderRight =
+        BACK_OFFSET_RIGHT + ((aimState?.shoulderOffsetRight ?? 30.0) - BACK_OFFSET_RIGHT) * this.aimCameraBlend;
+      const shoulderUp =
+        BACK_PIVOT_UP + ((aimState?.shoulderOffsetUp ?? 78.0) - BACK_PIVOT_UP) * this.aimCameraBlend;
       this.baseCameraTarget.set(
         player.position.x + camRight.x * shoulderRight,
         player.position.y + shoulderUp,
@@ -166,7 +201,7 @@ export class GameArenaScreen implements IGameScreen {
       );
 
       this.camera.getDirectionToRef(this.forwardUnit, this.tmpAimDir);
-      if (this.aimCameraBlend > 0.05 && aimState && player.setAimAngles) {
+      if (matchActive && this.aimCameraBlend > 0.05 && aimState && player.setAimAngles) {
         this.tmpAimTarget.copyFrom(this.baseCameraTarget).addInPlaceFromFloats(
           this.tmpAimDir.x * 220,
           this.tmpAimDir.y * 220,
@@ -187,17 +222,40 @@ export class GameArenaScreen implements IGameScreen {
       }
 
       this.characterManager.update(deltaTime);
-      if (!this.beamImpactLocked && player.getActiveBeamRay?.(this.tmpMuzzlePos, this.tmpMuzzleDir)) {
-        const res = this.world?.applyBeamDamage(this.tmpMuzzlePos, this.tmpMuzzleDir, 260);
-        if (res && res.hitDist !== null) {
-          this.beamImpactLocked = true;
-          player.setActiveBeamLength?.(res.hitDist);
-          if (res.collapsed) {
-            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 0.55);
+      const botChar = this.enemyBot?.bot;
+
+      if (matchActive) {
+        if (!this.beamImpactLocked && player.getActiveBeamRay?.(this.tmpMuzzlePos, this.tmpMuzzleDir)) {
+          const hit = this.resolveBeamAgainstWorld("player", player, botChar, this.tmpMuzzlePos, this.tmpMuzzleDir);
+          if (hit.hitDist !== null) {
+            this.beamImpactLocked = true;
+            if (hit.collapsed || hit.hitEnemy) {
+              this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 0.55);
+            }
           }
         }
+
+        if (this.enemyBot) {
+          this.enemyBot.update(deltaTime, player);
+          if (!this.botBeamImpactLocked && botChar?.getActiveBeamRay?.(this.tmpMuzzlePos, this.tmpMuzzleDir)) {
+            const hit = this.resolveBeamAgainstWorld("bot", botChar, player, this.tmpMuzzlePos, this.tmpMuzzleDir);
+            if (hit.hitDist !== null) {
+              this.botBeamImpactLocked = true;
+              if (hit.hitEnemy) {
+                this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 0.75);
+              }
+            }
+          }
+          if (botChar) {
+            this.combat?.resolveJaegerCollision(player, botChar, getGroundElevation);
+          }
+        }
+      } else if (botChar) {
+        botChar.update(deltaTime);
       }
-      this.enemyBot?.update(deltaTime, player);
+
+      this.syncCombatHud();
+      this.updateEnemyOverheadHud(botChar);
 
       // Screen-space reticle tracks muzzle aim ray while over-the-shoulder aim is engaged
       const reticle = this.reticleEl;
@@ -286,7 +344,14 @@ export class GameArenaScreen implements IGameScreen {
 
   private initCamera(): void {
     // alpha = +PI/2 places camera on ocean side (+Z) looking toward the city (-Z) behind the player
-    this.camera = new ArcRotateCamera("arenaCamera", Math.PI / 2, Math.PI / 2.5, 140, new Vector3(0, 38, 0), this.scene);
+    this.camera = new ArcRotateCamera(
+      "arenaCamera",
+      Math.PI / 2,
+      DEFAULT_TPS_BETA,
+      DEFAULT_TPS_RADIUS,
+      new Vector3(0, BACK_PIVOT_UP, 0),
+      this.scene
+    );
     this.camera.attachControl(this.canvas, true);
     this.camera.inputs.removeByType("ArcRotateCameraKeyboardMoveInput");
     this.camera.lowerRadiusLimit = 24;
@@ -345,6 +410,17 @@ export class GameArenaScreen implements IGameScreen {
         this.enemyBot = null;
       }
 
+      const botId: CharacterId = charId === "gipsy" ? "obsidian" : "gipsy";
+      const botLabel = botId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
+      this.combat = new CombatSystem(charId, botId);
+      this.lastPlayerHp = -1;
+      this.lastBotHp = -1;
+      this.lastMatchResult = "";
+      this.beamImpactLocked = false;
+      this.botBeamImpactLocked = false;
+      if (this.playerHpName) this.playerHpName.textContent = defLabel;
+      if (this.enemyHpName) this.enemyHpName.textContent = botLabel;
+
       const player = await this.characterManager.loadCharacter(
         charId,
         {
@@ -358,21 +434,30 @@ export class GameArenaScreen implements IGameScreen {
             if (shockwavePos.y < WATER_SURFACE_Y) {
               this.world?.triggerWaterRipple(shockwavePos, strength);
             }
+            const botTarget = this.enemyBot?.bot;
+            const dmg = botTarget ? (this.combat?.applyMeleeHit("player", shockwavePos, botTarget) ?? 0) : 0;
             const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
-            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.1 + collapsed * 0.55);
+            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.1 + collapsed * 0.55 + (dmg > 0 ? 0.35 : 0));
           },
           onRangedFire: (muzzlePos, aimDir) => {
             this.beamImpactLocked = false;
             let collapsed = false;
-            if (muzzlePos && aimDir) {
-              const res = this.world?.applyBeamDamage(muzzlePos, aimDir, 260);
-              if (res && res.hitDist !== null) {
+            let clampedDist: number | null = null;
+            if (muzzlePos && aimDir && this.characterManager.player) {
+              const hit = this.resolveBeamAgainstWorld(
+                "player",
+                this.characterManager.player,
+                this.enemyBot?.bot,
+                muzzlePos,
+                aimDir
+              );
+              if (hit.hitDist !== null) {
                 this.beamImpactLocked = true;
-                this.characterManager.player?.setActiveBeamLength?.(res.hitDist);
-                collapsed = res.collapsed;
+                clampedDist = hit.hitDist;
+                collapsed = hit.collapsed;
               }
               if (aimDir.y < -0.02 && muzzlePos.y > 0) {
-                const hitDist = Math.min(res?.hitDist ?? 550, muzzlePos.y / -aimDir.y);
+                const hitDist = Math.min(clampedDist ?? 620, muzzlePos.y / -aimDir.y);
                 const splash = muzzlePos.add(aimDir.scale(hitDist));
                 if (splash.z > -45) this.world?.triggerWaterRipple(splash, 3.0);
               }
@@ -385,19 +470,17 @@ export class GameArenaScreen implements IGameScreen {
         }
       );
       if ("onMissileHitCheck" in player) {
-        (player as { onMissileHitCheck?: (pos: Vector3) => boolean }).onMissileHitCheck = (pos) => {
-          const hit = this.world?.checkMissileHit(pos) ?? false;
-          if (hit) this.cameraTrauma = Math.min(1.9, this.cameraTrauma + 0.65);
-          return hit;
-        };
+        (player as { onMissileHitCheck?: (prev: Vector3, curr: Vector3, outHit: Vector3) => boolean }).onMissileHitCheck = (
+          prev,
+          curr,
+          outHit
+        ) => this.resolveMissileImpact("player", this.enemyBot?.bot, prev, curr, outHit);
       }
       player.position.set(0, 0, 12);
       player.rotation.y = 0;
       await yieldFrame();
 
       // Spawn opposing AI Jaeger bot on a verified open road cell
-      const botId: CharacterId = charId === "gipsy" ? "obsidian" : "gipsy";
-      const botLabel = botId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
       if (badge) badge.textContent = `Deploying ${botLabel}...`;
       const botChar = await this.characterManager.spawnNpc(botId, {
         onFootstep: (footPos) => {
@@ -413,16 +496,32 @@ export class GameArenaScreen implements IGameScreen {
           if (shockwavePos.y < WATER_SURFACE_Y) {
             this.world?.triggerWaterRipple(shockwavePos, strength * 0.8);
           }
-          const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
           const p = this.characterManager.player;
-          if (p && (collapsed > 0 || Vector3.DistanceSquared(shockwavePos, p.position) < 150 * 150)) {
-            this.cameraTrauma = Math.min(2.0, this.cameraTrauma + 0.55 + collapsed * 0.45);
+          const dmg = p ? (this.combat?.applyMeleeHit("bot", shockwavePos, p) ?? 0) : 0;
+          const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
+          if (p && (dmg > 0 || collapsed > 0 || Vector3.DistanceSquared(shockwavePos, p.position) < 150 * 150)) {
+            const hitTrauma = dmg > 0 ? (p.isGuarding ? 0.18 : 0.55) : 0;
+            this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 0.55 + collapsed * 0.45 + hitTrauma);
+          }
+        },
+        onRangedFire: (muzzlePos, aimDir) => {
+          this.botBeamImpactLocked = false;
+          const p = this.characterManager.player;
+          if (muzzlePos && aimDir && this.enemyBot?.bot) {
+            const hit = this.resolveBeamAgainstWorld("bot", this.enemyBot.bot, p ?? undefined, muzzlePos, aimDir);
+            if (hit.hitDist !== null) {
+              this.botBeamImpactLocked = true;
+              if (hit.hitEnemy) this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 0.90);
+            }
           }
         },
       });
       if ("onMissileHitCheck" in botChar) {
-        (botChar as { onMissileHitCheck?: (pos: Vector3) => boolean }).onMissileHitCheck = (pos) =>
-          this.world?.checkMissileHit(pos) ?? false;
+        (botChar as { onMissileHitCheck?: (prev: Vector3, curr: Vector3, outHit: Vector3) => boolean }).onMissileHitCheck = (
+          prev,
+          curr,
+          outHit
+        ) => this.resolveMissileImpact("bot", this.characterManager.player ?? undefined, prev, curr, outHit);
       }
       const botSpawn = this.world?.getRecommendedBotSpawn() ?? { x: 0, y: 14, z: -220 };
       botChar.position.set(botSpawn.x, botSpawn.y, botSpawn.z);
@@ -430,8 +529,12 @@ export class GameArenaScreen implements IGameScreen {
       this.enemyBot = new JaegerBotController(botChar);
 
       this.camera.alpha = Math.PI / 2;
-      this.camera.beta = Math.PI / 2.5;
+      this.camera.beta = DEFAULT_TPS_BETA;
+      this.camera.radius = DEFAULT_TPS_RADIUS;
+      this.preferredRadius = DEFAULT_TPS_RADIUS;
+      this.baseCameraTarget.set(player.position.x, player.position.y + BACK_PIVOT_UP, player.position.z);
       this.camera.setTarget(this.baseCameraTarget.clone());
+      this.syncCombatHud();
       if (badge) badge.textContent = "Compiling shaders...";
       await yieldFrame();
       await this.scene.whenReadyAsync();
@@ -490,11 +593,18 @@ export class GameArenaScreen implements IGameScreen {
     if (btnIdle) btnIdle.onclick = () => setMode("idle");
     if (btnWalk) btnWalk.onclick = () => setMode("walk");
     if (btnTurn) btnTurn.onclick = () => setMode("turn");
-    if (btnPunch) btnPunch.onclick = () => this.characterManager.triggerAction("attack");
+    if (btnPunch) btnPunch.onclick = () => {
+      if (this.combat?.matchResult === "playing") this.characterManager.triggerAction("attack");
+    };
+    const btnNextFight = document.getElementById("btn-next-fight");
+    const btnExitArena = document.getElementById("btn-exit-arena");
+    if (btnNextFight) btnNextFight.onclick = () => void this.resetFight();
+    if (btnExitArena) btnExitArena.onclick = () => this.onExit?.();
 
     this.characterManager.attachInput({
       getCameraRight: () => this.getCameraRight(),
       onExtraKeyDown: (ev) => {
+        if (this.combat?.matchResult !== "playing") return;
         if (ev.key === "1") setMode("idle");
         if (ev.key === "2") setMode("walk");
         if (ev.key === "3") setMode("turn");
@@ -509,14 +619,211 @@ export class GameArenaScreen implements IGameScreen {
     });
   }
 
+  private cacheHudElements(): void {
+    this.playerHpHud = document.getElementById("player-hp-hud");
+    this.playerHpName = document.getElementById("player-hp-name");
+    this.playerHpText = document.getElementById("player-hp-text");
+    this.playerHpFill = document.getElementById("player-hp-fill");
+    this.enemyHpHud = document.getElementById("enemy-hp-hud");
+    this.enemyHpName = document.getElementById("enemy-hp-name");
+    this.enemyHpFill = document.getElementById("enemy-hp-fill");
+    this.matchModal = document.getElementById("match-result-modal");
+    this.matchTitle = document.getElementById("match-result-title");
+    this.matchSub = document.getElementById("match-result-sub");
+  }
+
+  private resolveMissileImpact(
+    attackerSide: CombatSide,
+    target: ICharacter | undefined,
+    prevPos: Vector3,
+    currPos: Vector3,
+    outHitPos: Vector3
+  ): boolean {
+    const jaegerT =
+      target && this.combat ? this.combat.findMissileHitT(attackerSide, prevPos, currPos, target) : null;
+    const worldHit = this.world?.findMissileWorldHit(prevPos, currPos) ?? null;
+
+    if (jaegerT !== null && (worldHit === null || jaegerT <= worldHit.hitT)) {
+      Vector3.LerpToRef(prevPos, currPos, jaegerT, outHitPos);
+      if (target && this.combat) {
+        const dmg = this.combat.commitMissileHit(attackerSide, target);
+        if (dmg > 0) this.cameraTrauma = Math.min(1.9, this.cameraTrauma + 0.55);
+      }
+      return true;
+    }
+
+    if (worldHit !== null) {
+      outHitPos.copyFrom(worldHit.hitPos);
+      if (worldHit.kind === "building" && worldHit.building) {
+        const collapsed = this.world?.damageMissileBuilding(worldHit.building, 95) ?? false;
+        this.cameraTrauma = Math.min(1.9, this.cameraTrauma + (collapsed ? 0.70 : 0.25));
+      } else if (worldHit.kind === "water") {
+        this.world?.triggerWaterRipple(outHitPos, 1.4);
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  private resolveBeamAgainstWorld(
+    attackerSide: CombatSide,
+    attacker: ICharacter,
+    target: ICharacter | undefined,
+    muzzlePos: Vector3,
+    aimDir: Vector3
+  ): { hitDist: number | null; hitEnemy: boolean; collapsed: boolean } {
+    const buildingDist = this.world?.getNearestBeamBuildingDist(muzzlePos, aimDir) ?? 620;
+    if (target && this.combat) {
+      const enemyHit = this.combat.applyBeamHit(attackerSide, muzzlePos, aimDir, target, buildingDist);
+      if (enemyHit.hitDist !== null) {
+        attacker.setActiveBeamLength?.(enemyHit.hitDist);
+        return { hitDist: enemyHit.hitDist, hitEnemy: true, collapsed: false };
+      }
+    }
+    if (buildingDist < 620) {
+      const res = this.world?.applyBeamDamage(muzzlePos, aimDir, 260);
+      const dist = res?.hitDist ?? buildingDist;
+      attacker.setActiveBeamLength?.(dist);
+      return { hitDist: dist, hitEnemy: false, collapsed: res?.collapsed ?? false };
+    }
+    return { hitDist: null, hitEnemy: false, collapsed: false };
+  }
+
+  private syncCombatHud(): void {
+    if (!this.combat) return;
+    if (this.playerHpHud && this.playerHpHud.style.display !== "block") {
+      this.playerHpHud.style.display = "block";
+    }
+
+    const snap = this.combat.getSnapshot();
+    if (snap.playerHp !== this.lastPlayerHp) {
+      this.lastPlayerHp = snap.playerHp;
+      const pct = Math.max(0, Math.min(1, snap.playerHp / snap.playerMaxHp));
+      if (this.playerHpText) this.playerHpText.textContent = `${Math.ceil(snap.playerHp)} / ${snap.playerMaxHp}`;
+      if (this.playerHpFill) this.playerHpFill.style.transform = `scaleX(${pct.toFixed(4)})`;
+      this.playerHpHud?.classList.toggle("low-hp", snap.playerHp < 300);
+    }
+
+    if (snap.botHp !== this.lastBotHp) {
+      this.lastBotHp = snap.botHp;
+      const pct = Math.max(0, Math.min(1, snap.botHp / snap.botMaxHp));
+      if (this.enemyHpFill) this.enemyHpFill.style.transform = `scaleX(${pct.toFixed(4)})`;
+    }
+
+    if (snap.matchResult !== this.lastMatchResult) {
+      this.lastMatchResult = snap.matchResult;
+      if (snap.matchResult === "playing") {
+        if (this.matchModal) this.matchModal.style.display = "none";
+      } else {
+        const won = snap.matchResult === "victory";
+        if (this.matchTitle) {
+          this.matchTitle.textContent = won ? "VICTORY" : "DEFEATED";
+          this.matchTitle.style.color = won ? "#38bdf8" : "#ef4444";
+        }
+        if (this.matchSub) {
+          this.matchSub.textContent = won
+            ? "Enemy Jaeger neutralized in Hong Kong Harbor."
+            : "Your Jaeger has fallen. Ready to redeploy?";
+        }
+        if (this.matchModal) {
+          this.matchModal.style.borderColor = won ? "#38bdf8" : "#ef4444";
+          this.matchModal.style.display = "block";
+        }
+      }
+    }
+  }
+
+  private updateEnemyOverheadHud(botChar: ICharacter | undefined): void {
+    const hud = this.enemyHpHud;
+    if (!hud) return;
+    if (!botChar || !this.combat || this.combat.botHp <= 0) {
+      if (hud.style.display !== "none") hud.style.display = "none";
+      return;
+    }
+
+    const headY = botChar.position.y + this.combat.getHeadHudHeight("bot");
+    this.tmpMuzzleTarget.set(botChar.position.x, headY, botChar.position.z);
+    Vector3.ProjectToRef(
+      this.tmpMuzzleTarget,
+      Matrix.IdentityReadOnly,
+      this.scene.getTransformMatrix(),
+      this.tmpViewport,
+      this.tmpProjected
+    );
+    if (this.tmpProjected.z >= 0 && this.tmpProjected.z <= 1) {
+      hud.style.transform = `translate3d(${this.tmpProjected.x.toFixed(1)}px, ${this.tmpProjected.y.toFixed(1)}px, 0)`;
+      if (hud.style.display !== "block") hud.style.display = "block";
+    } else if (hud.style.display !== "none") {
+      hud.style.display = "none";
+    }
+  }
+
+  private async resetFight(): Promise<void> {
+    if (this.isResetting || !this.combat) return;
+    this.isResetting = true;
+    try {
+      this.world?.dispose();
+      this.world = await HarborWorld.createAsync(this.scene);
+
+      const player = this.characterManager.player;
+      if (player) {
+        player.setGuard?.(false);
+        player.setMode?.("idle");
+        player.position.set(0, 0, 12);
+        player.rotation.y = 0;
+      }
+
+      const botChar = this.enemyBot?.bot;
+      if (botChar) {
+        botChar.setGuard?.(false);
+        botChar.setMode?.("idle");
+        const botSpawn = this.world.getRecommendedBotSpawn();
+        botChar.position.set(botSpawn.x, botSpawn.y, botSpawn.z);
+        botChar.rotation.y = Math.PI;
+        this.enemyBot = new JaegerBotController(botChar);
+      }
+
+      this.combat.reset();
+      this.lastPlayerHp = -1;
+      this.lastBotHp = -1;
+      this.lastMatchResult = "";
+      this.beamImpactLocked = false;
+      this.botBeamImpactLocked = false;
+      this.camera.alpha = Math.PI / 2;
+      this.camera.beta = DEFAULT_TPS_BETA;
+      this.camera.radius = DEFAULT_TPS_RADIUS;
+      this.preferredRadius = DEFAULT_TPS_RADIUS;
+      if (player) {
+        this.baseCameraTarget.set(player.position.x, player.position.y + BACK_PIVOT_UP, player.position.z);
+        this.camera.setTarget(this.baseCameraTarget.clone());
+      }
+      this.syncCombatHud();
+    } finally {
+      this.isResetting = false;
+    }
+  }
+
   public dispose(): void {
+    if (this.playerHpHud) this.playerHpHud.style.display = "none";
+    if (this.enemyHpHud) this.enemyHpHud.style.display = "none";
+    if (this.matchModal) this.matchModal.style.display = "none";
     if (this.resizeObserver) {
       this.engine.onResizeObservable.remove(this.resizeObserver);
       this.resizeObserver = null;
     }
     const reticle = this.reticleEl ?? document.getElementById("plasma-reticle");
     if (reticle) reticle.style.display = "none";
-    for (const id of ["btn-char-gipsy", "btn-char-obsidian", "btn-idle", "btn-walk", "btn-turn", "btn-punch"]) {
+    for (const id of [
+      "btn-char-gipsy",
+      "btn-char-obsidian",
+      "btn-idle",
+      "btn-walk",
+      "btn-turn",
+      "btn-punch",
+      "btn-next-fight",
+      "btn-exit-arena",
+    ]) {
       const el = document.getElementById(id);
       if (el) el.onclick = null;
     }

@@ -216,7 +216,7 @@ export function pickRandomPatrolTarget(originX: number, originZ: number, outTarg
 export function pickSafeDodgeSide(pos: Vector3, yaw: number, preferredSide: -1 | 1): -1 | 1 {
   const rightX = -Math.cos(yaw);
   const rightZ = Math.sin(yaw);
-  const testDist = 20.0;
+  const testDist = 28.0;
 
   const isSideClear = (side: -1 | 1): boolean => {
     const nx = pos.x + rightX * side * testDist;

@@ -9,7 +9,7 @@ import { Color3, Quaternion, Vector3 } from "@babylonjs/core/Maths/math";
 import type { GipsyDangerRig } from "../rig";
 
 const MUZZLE_BONE_LOCAL_POS = new Vector3(0.010, 0.465, 0.006);
-const BEAM_LENGTH = 550;
+const BEAM_LENGTH = 620;
 const BEAM_DURATION = 0.52;
 const HAND_BOLT_COUNT = 5;
 const HAND_BOLT_POINTS = 8;

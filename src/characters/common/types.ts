@@ -57,6 +57,7 @@ export interface ICharacter {
   readonly isAttacking?: boolean;
   readonly isGuarding?: boolean;
   readonly isDodging?: boolean;
+  readonly isDodgeInvulnerable?: boolean;
   update(deltaTime: number): void;
   move(
     moveDir: Vector3,

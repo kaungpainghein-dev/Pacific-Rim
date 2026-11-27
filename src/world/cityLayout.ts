@@ -18,6 +18,7 @@ export interface IBuildingData {
   readonly depth: number;
   readonly halfW: number;
   readonly halfD: number;
+  readonly baseY: number;
   readonly height: number;
   readonly archetype: BuildingArchetype;
   instanceIndex: number;
@@ -152,7 +153,7 @@ export function createCityLayout(seed: number = Math.floor(Math.random() * 10000
         archetype = rnd() > 0.25 ? "high" : "mid";
       }
 
-      const width = archetype === "low" ? 36 : archetype === "mid" ? 40 : 42;
+      const width = archetype === "low" ? 38 : archetype === "mid" ? 42 : 44;
       const depth = width;
       const height = archetype === "low" ? 76 : archetype === "mid" ? 98 : 148;
       const maxHp = archetype === "low" ? 120 : archetype === "mid" ? 180 : 250;
@@ -162,8 +163,8 @@ export function createCityLayout(seed: number = Math.floor(Math.random() * 10000
       const hasRight = c + 1 < cols && grid[r][c + 1] === 0;
       const hasFront = r > 0 && grid[r - 1][c] === 0;
       const hasBack = r + 1 < rows && grid[r + 1][c] === 0;
-      const shiftX = (hasRight && !hasLeft ? 1.5 : 0) + (hasLeft && !hasRight ? -1.5 : 0);
-      const shiftZ = (hasFront && !hasBack ? 1.5 : 0) + (hasBack && !hasFront ? -1.5 : 0);
+      const shiftX = (hasRight && !hasLeft ? 2.5 : 0) + (hasLeft && !hasRight ? -2.5 : 0);
+      const shiftZ = (hasFront && !hasBack ? 2.5 : 0) + (hasBack && !hasFront ? -2.5 : 0);
 
       const building: IBuildingData = {
         id: nextId++,
@@ -175,6 +176,7 @@ export function createCityLayout(seed: number = Math.floor(Math.random() * 10000
         depth,
         halfW: width * 0.5,
         halfD: depth * 0.5,
+        baseY: SEAWALL_DECK_Y,
         height,
         archetype,
         instanceIndex: -1,
@@ -401,8 +403,8 @@ export function rayHitsBuilding3D(
   if (b.destroyed) return null;
   const minX = b.cx - b.halfW - inflateRadius;
   const maxX = b.cx + b.halfW + inflateRadius;
-  const minY = SEAWALL_DECK_Y;
-  const maxY = SEAWALL_DECK_Y + b.height + inflateRadius;
+  const minY = b.baseY;
+  const maxY = b.baseY + b.height + inflateRadius;
   const minZ = b.cz - b.halfD - inflateRadius;
   const maxZ = b.cz + b.halfD + inflateRadius;
 
