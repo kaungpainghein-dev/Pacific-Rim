@@ -82,11 +82,18 @@ export function isCellWalkable(layout: ICityLayout, row: number, col: number): b
   return b ? b.destroyed : true;
 }
 
+let lastAutoSeed = -1;
+
 /**
  * Generates a city grid where 1 = fixed uniform avenues (row % 3 === 0 || col % 3 === 0),
  * 0 = building cell, and 2 = open plaza lot inside a block when fewer than 4 buildings spawn.
  */
-export function createCityLayout(seed: number = Math.floor(Math.random() * 100000)): ICityLayout {
+export function createCityLayout(seed?: number): ICityLayout {
+  if (seed === undefined) {
+    // Guarantee consecutive resets generate distinct layouts
+    seed = (Math.max(0, lastAutoSeed) + 1 + Math.floor(Math.random() * 99998)) % 233280;
+    lastAutoSeed = seed;
+  }
   const cols = GRID_COLS;
   const rows = GRID_ROWS;
   const cellSize = GRID_CELL_SIZE;

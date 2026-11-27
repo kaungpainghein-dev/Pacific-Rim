@@ -53,6 +53,7 @@ export interface ICharacterInputOptions {
   onExtraKeyDown?: (ev: KeyboardEvent) => void;
   onGuardChange?: (guarding: boolean) => void;
   onStateChange?: () => void;
+  canAct?: () => boolean;
 }
 
 function forwardShockwavePos(character: ICharacter, distance: number = 8): Vector3 {
@@ -162,12 +163,18 @@ export class CharacterManager {
 
   private keysDown = new Set<string>();
   private hadMoveInput = false;
+  private virtualMoveRight = 0;
+  private virtualMoveForward = 0;
   private glowLayer: GlowLayer | null = null;
   private readonly tmpMoveDir = new Vector3();
   private inputOptions?: ICharacterInputOptions;
   private keydownHandler?: (ev: KeyboardEvent) => void;
   private keyupHandler?: (ev: KeyboardEvent) => void;
   private blurHandler?: () => void;
+  private mobileAbort?: AbortController;
+  private lastUiArmed: boolean | null = null;
+  private lastUiRun: boolean | null = null;
+  private lastUiGuard: boolean | null = null;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -193,6 +200,7 @@ export class CharacterManager {
       this.player = loaded;
       this.hadMoveInput = false;
       this.inputOptions?.onStateChange?.();
+      this.syncInputUi();
       return loaded;
     } finally {
       this.isLoading = false;
@@ -241,12 +249,13 @@ export class CharacterManager {
         ev.preventDefault();
       }
 
-      if (this.player) {
+      if (this.player && (this.inputOptions?.canAct?.() ?? true)) {
         const { keyBindings } = this.activeDefinition.controls;
         for (const binding of keyBindings) {
           if ((binding.codes.includes(code) || binding.codes.includes(key)) && (binding.allowRepeat || !ev.repeat)) {
             binding.run(this.player);
             this.inputOptions?.onStateChange?.();
+            this.syncInputUi();
           }
         }
 
@@ -267,6 +276,7 @@ export class CharacterManager {
         if (key === "g") {
           this.player.setGuard?.(true);
           this.inputOptions?.onGuardChange?.(true);
+          this.syncInputUi();
         }
       }
 
@@ -282,24 +292,30 @@ export class CharacterManager {
       if (key === "g" && this.player) {
         this.player.setGuard?.(false);
         this.inputOptions?.onGuardChange?.(false);
+        this.syncInputUi();
       }
     };
 
     this.blurHandler = () => {
       this.keysDown.clear();
+      this.virtualMoveRight = 0;
+      this.virtualMoveForward = 0;
       if (this.player) {
         this.player.setGuard?.(false);
       }
       this.inputOptions?.onGuardChange?.(false);
+      this.syncInputUi();
     };
 
     window.addEventListener("keydown", this.keydownHandler);
     window.addEventListener("keyup", this.keyupHandler);
     window.addEventListener("blur", this.blurHandler);
+    this.attachMobileControls();
+    this.syncInputUi();
   }
 
   public triggerAction(action: CharacterAction): void {
-    if (!this.player) return;
+    if (!this.player || !(this.inputOptions?.canAct?.() ?? true)) return;
     const { controls } = this.activeDefinition;
     switch (action) {
       case "attack":
@@ -320,6 +336,146 @@ export class CharacterManager {
         this.player.setGuard?.(false);
         this.inputOptions?.onGuardChange?.(false);
         break;
+    }
+    this.syncInputUi();
+  }
+
+  public setVirtualMove(right: number, forward: number): void {
+    this.virtualMoveRight = right;
+    this.virtualMoveForward = forward;
+  }
+
+  public triggerDodge(screenDir: -1 | 1): void {
+    if (!(this.inputOptions?.canAct?.() ?? true)) return;
+    this.triggerCameraDodge(screenDir);
+  }
+
+  public syncInputUi(): void {
+    const player = this.player;
+    const armed = this.activeDefinition.controls.getArmStatus(player).active;
+    const running = Boolean(player?.isRunMode);
+    const guarding = Boolean(player?.isGuarding);
+
+    if (armed !== this.lastUiArmed) {
+      this.lastUiArmed = armed;
+      document.getElementById("btn-mob-arm")?.classList.toggle("active", armed);
+      const btnFire = document.getElementById("btn-mob-fire");
+      if (btnFire) {
+        btnFire.classList.toggle("armed", armed);
+        btnFire.classList.toggle("dimmed", !armed);
+      }
+    }
+    if (running !== this.lastUiRun) {
+      this.lastUiRun = running;
+      document.getElementById("btn-mob-run")?.classList.toggle("active", running);
+    }
+    if (guarding !== this.lastUiGuard) {
+      this.lastUiGuard = guarding;
+      document.getElementById("btn-mob-defense")?.classList.toggle("active", guarding);
+    }
+  }
+
+  private attachMobileControls(): void {
+    const ac = new AbortController();
+    this.mobileAbort = ac;
+    const opts = { signal: ac.signal };
+
+    const bindButton = (id: string, onPress: () => void) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener(
+        "pointerdown",
+        (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          onPress();
+        },
+        opts
+      );
+    };
+
+    bindButton("btn-mob-attack", () => this.triggerAction("attack"));
+    bindButton("btn-mob-fire", () => this.triggerAction("fireRanged"));
+    bindButton("btn-mob-arm", () => this.triggerAction("armSpecial"));
+    bindButton("btn-mob-defense", () => {
+      if (!this.player) return;
+      this.triggerAction(this.player.isGuarding ? "guardEnd" : "guardStart");
+    });
+    bindButton("btn-mob-run", () => {
+      if (!this.player || !(this.inputOptions?.canAct?.() ?? true)) return;
+      this.player.toggleRunMode?.();
+      this.inputOptions?.onStateChange?.();
+      this.syncInputUi();
+    });
+    bindButton("btn-mob-dodge-l", () => this.triggerDodge(-1));
+    bindButton("btn-mob-dodge-r", () => this.triggerDodge(1));
+
+    const stickBase = document.getElementById("touch-stick-base");
+    const stickKnob = document.getElementById("touch-stick-knob");
+    if (stickBase && stickKnob) {
+      let activePointerId: number | null = null;
+      const maxRadius = 32;
+
+      const updateStick = (clientX: number, clientY: number) => {
+        const rect = stickBase.getBoundingClientRect();
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxRadius) {
+          const scale = maxRadius / dist;
+          dx *= scale;
+          dy *= scale;
+        }
+        stickKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+        const normX = dx / maxRadius;
+        const normY = -dy / maxRadius; // Screen up -> camera forward
+        if (Math.hypot(normX, normY) < 0.15) {
+          this.setVirtualMove(0, 0);
+        } else {
+          this.setVirtualMove(normX, normY);
+        }
+      };
+
+      const resetStick = () => {
+        activePointerId = null;
+        this.setVirtualMove(0, 0);
+        stickKnob.style.transform = "translate3d(0px, 0px, 0)";
+      };
+
+      stickBase.addEventListener(
+        "pointerdown",
+        (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (activePointerId !== null) return;
+          activePointerId = ev.pointerId;
+          stickBase.setPointerCapture(ev.pointerId);
+          updateStick(ev.clientX, ev.clientY);
+        },
+        opts
+      );
+      stickBase.addEventListener(
+        "pointermove",
+        (ev) => {
+          if (ev.pointerId !== activePointerId) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          updateStick(ev.clientX, ev.clientY);
+        },
+        opts
+      );
+      const onEnd = (ev: PointerEvent) => {
+        if (ev.pointerId !== activePointerId) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        resetStick();
+      };
+      stickBase.addEventListener("pointerup", onEnd, opts);
+      stickBase.addEventListener("pointercancel", onEnd, opts);
+      stickBase.addEventListener("lostpointercapture", onEnd, opts);
+      ac.signal.addEventListener("abort", resetStick);
     }
   }
 
@@ -348,6 +504,10 @@ export class CharacterManager {
     if (this.keysDown.has("keyd") || this.keysDown.has("d") || this.keysDown.has("arrowright")) {
       moveDir.addInPlace(camRight);
     }
+    if (Math.abs(this.virtualMoveForward) > 0.001 || Math.abs(this.virtualMoveRight) > 0.001) {
+      moveDir.x += camForward.x * this.virtualMoveForward + camRight.x * this.virtualMoveRight;
+      moveDir.z += camForward.z * this.virtualMoveForward + camRight.z * this.virtualMoveRight;
+    }
 
     const hasInput = moveDir.lengthSquared() >= 0.001;
     if (hasInput) {
@@ -369,10 +529,14 @@ export class CharacterManager {
     if (this.keydownHandler) window.removeEventListener("keydown", this.keydownHandler);
     if (this.keyupHandler) window.removeEventListener("keyup", this.keyupHandler);
     if (this.blurHandler) window.removeEventListener("blur", this.blurHandler);
+    this.mobileAbort?.abort();
+    this.mobileAbort = undefined;
     this.keydownHandler = undefined;
     this.keyupHandler = undefined;
     this.blurHandler = undefined;
     this.keysDown.clear();
+    this.virtualMoveRight = 0;
+    this.virtualMoveForward = 0;
   }
 
   public dispose(): void {

@@ -40,6 +40,9 @@ class PacificRimApp {
     window.addEventListener("resize", () => {
       this.engine.resize();
     });
+    window.visualViewport?.addEventListener("resize", () => {
+      this.engine.resize();
+    });
   }
 
   public async switchScreen(screenId: ScreenId): Promise<void> {
@@ -72,24 +75,95 @@ class PacificRimApp {
     const btnDev = document.getElementById("btn-screen-dev");
     const btnGame = document.getElementById("btn-screen-game");
     const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
+    const btnFullscreen = document.getElementById("btn-fullscreen");
     const uiOverlay = document.getElementById("ui-overlay");
+    const mobileMq = window.matchMedia("(max-width: 746px), ((hover: none) and (pointer: coarse) and (max-width: 1024px))");
+    let lockedMobileForFs = false;
+
+    const isMobileLayout = () => mobileMq.matches || lockedMobileForFs;
+
+    const syncToggleLabel = () => {
+      if (!uiOverlay || !btnToggleSidebar) return;
+      document.body.classList.toggle("mobile-layout", isMobileLayout());
+      const isVisible = isMobileLayout()
+        ? uiOverlay.classList.contains("mobile-open")
+        : !uiOverlay.classList.contains("collapsed");
+      btnToggleSidebar.textContent = isVisible ? "Hide Panel" : "Show Panel";
+    };
 
     btnDev?.addEventListener("click", () => this.switchScreen("dev"));
     btnGame?.addEventListener("click", () => this.switchScreen("game"));
     btnToggleSidebar?.addEventListener("click", () => {
-      if (!uiOverlay || !btnToggleSidebar) return;
-      const collapsed = uiOverlay.classList.toggle("collapsed");
-      btnToggleSidebar.textContent = collapsed ? "Show Panel" : "Hide Panel";
+      if (!uiOverlay) return;
+      if (isMobileLayout()) {
+        uiOverlay.classList.toggle("mobile-open");
+      } else {
+        uiOverlay.classList.toggle("collapsed");
+      }
+      syncToggleLabel();
       this.engine.resize();
     });
+    mobileMq.addEventListener("change", () => {
+      uiOverlay?.classList.remove("mobile-open");
+      syncToggleLabel();
+      this.engine.resize();
+    });
+    syncToggleLabel();
+
+    if (btnFullscreen) {
+      const root = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void>;
+      };
+      const canFs = Boolean(root.requestFullscreen || root.webkitRequestFullscreen);
+      if (!canFs) {
+        btnFullscreen.style.display = "none";
+      } else {
+        const syncFsUi = () => {
+          const isFs = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+          if (!isFs) lockedMobileForFs = false;
+          btnFullscreen.classList.toggle("active", isFs);
+          btnFullscreen.textContent = isFs ? "✕" : "⛶";
+          btnFullscreen.title = isFs ? "Exit Fullscreen" : "Enter Fullscreen";
+          syncToggleLabel();
+          this.engine.resize();
+        };
+        btnFullscreen.addEventListener("click", () => {
+          const isFs = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+          if (isFs) {
+            void (document.exitFullscreen ? document.exitFullscreen() : doc.webkitExitFullscreen?.());
+          } else {
+            // Preserve mobile controls if fullscreen is triggered while in mobile view (portrait->landscape or DevTools)
+            lockedMobileForFs = mobileMq.matches;
+            const req = root.requestFullscreen ? root.requestFullscreen() : root.webkitRequestFullscreen?.();
+            void Promise.resolve(req).catch(() => {
+              lockedMobileForFs = false;
+            });
+          }
+        });
+        document.addEventListener("fullscreenchange", syncFsUi);
+        document.addEventListener("webkitfullscreenchange", syncFsUi);
+      }
+    }
   }
 
   private updateUI(activeId: ScreenId): void {
     const btnDev = document.getElementById("btn-screen-dev");
     const btnGame = document.getElementById("btn-screen-game");
+    const uiOverlay = document.getElementById("ui-overlay");
+    const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
 
     btnDev?.classList.toggle("active", activeId === "dev");
     btnGame?.classList.toggle("active", activeId === "game");
+    if (uiOverlay?.classList.contains("mobile-open")) {
+      uiOverlay.classList.remove("mobile-open");
+      if (btnToggleSidebar && document.body.classList.contains("mobile-layout")) {
+        btnToggleSidebar.textContent = "Show Panel";
+      }
+    }
   }
 
   private initHotkeys(): void {

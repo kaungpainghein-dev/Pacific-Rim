@@ -71,6 +71,7 @@ export class GameArenaScreen implements IGameScreen {
   private readonly tmpViewport: Viewport = new Viewport(0, 0, 1, 1);
   private readonly forwardUnit: Vector3 = new Vector3(0, 0, 1);
   private reticleEl: HTMLElement | null = null;
+  private glowLayer: GlowLayer | null = null;
   private resizeObserver: Observer<AbstractEngine> | null = null;
   private beamImpactLocked: boolean = false;
   private botBeamImpactLocked: boolean = false;
@@ -81,6 +82,7 @@ export class GameArenaScreen implements IGameScreen {
   private playerHpName: HTMLElement | null = null;
   private playerHpText: HTMLElement | null = null;
   private playerHpFill: HTMLElement | null = null;
+  private playerWeaponStatus: HTMLElement | null = null;
   private enemyHpHud: HTMLElement | null = null;
   private enemyHpName: HTMLElement | null = null;
   private enemyHpFill: HTMLElement | null = null;
@@ -90,6 +92,7 @@ export class GameArenaScreen implements IGameScreen {
   private lastPlayerHp: number = -1;
   private lastBotHp: number = -1;
   private lastMatchResult: MatchResult | "" = "";
+  private lastWeaponLabel: string = "";
 
   constructor(engine: Engine, canvas: HTMLCanvasElement, onExit?: () => void) {
     this.engine = engine;
@@ -123,6 +126,7 @@ export class GameArenaScreen implements IGameScreen {
     this.world = await HarborWorld.createAsync(this.scene, (stage) => {
       if (badge) badge.textContent = `Deploying ${stage}...`;
     });
+    this.registerWorldGlow(true);
 
     const charParam = new URLSearchParams(window.location.search).get("char");
     const initialChar: CharacterId = charParam === "obsidian" ? "obsidian" : "gipsy";
@@ -356,8 +360,8 @@ export class GameArenaScreen implements IGameScreen {
     this.camera.inputs.removeByType("ArcRotateCameraKeyboardMoveInput");
     this.camera.lowerRadiusLimit = 24;
     this.camera.upperRadiusLimit = 400;
-    this.camera.minZ = 1.0;
-    this.camera.maxZ = 5000;
+    this.camera.minZ = 4.0;
+    this.camera.maxZ = 2200;
   }
 
   private initLighting(): void {
@@ -375,12 +379,24 @@ export class GameArenaScreen implements IGameScreen {
     moonLight.diffuse = new Color3(0.60, 0.78, 0.98);
 
     const glow = new GlowLayer("plasmaGlow", this.scene, {
-      mainTextureFixedSize: 128,
-      blurKernelSize: 12,
+      mainTextureFixedSize: 256,
+      blurKernelSize: 14,
     });
     glow.intensity = 1.15;
     glow.setExcludedByDefault(true);
+    this.glowLayer = glow;
     this.characterManager.setGlowLayer(glow);
+  }
+
+  private registerWorldGlow(include: boolean): void {
+    if (!this.glowLayer || !this.world) return;
+    for (const mesh of this.world.getBuildingMeshes()) {
+      if (include) {
+        this.glowLayer.addIncludedOnlyMesh(mesh);
+      } else {
+        this.glowLayer.removeIncludedOnlyMesh(mesh);
+      }
+    }
   }
 
   public async loadPlayer(charId: CharacterId = "gipsy"): Promise<void> {
@@ -416,6 +432,7 @@ export class GameArenaScreen implements IGameScreen {
       this.lastPlayerHp = -1;
       this.lastBotHp = -1;
       this.lastMatchResult = "";
+      this.lastWeaponLabel = "__dirty__";
       this.beamImpactLocked = false;
       this.botBeamImpactLocked = false;
       if (this.playerHpName) this.playerHpName.textContent = defLabel;
@@ -528,12 +545,12 @@ export class GameArenaScreen implements IGameScreen {
       botChar.rotation.y = Math.PI;
       this.enemyBot = new JaegerBotController(botChar);
 
+      this.preferredRadius = DEFAULT_TPS_RADIUS;
+      this.baseCameraTarget.set(player.position.x + BACK_OFFSET_RIGHT, player.position.y + BACK_PIVOT_UP, player.position.z);
+      this.camera.setTarget(this.baseCameraTarget.clone());
       this.camera.alpha = Math.PI / 2;
       this.camera.beta = DEFAULT_TPS_BETA;
       this.camera.radius = DEFAULT_TPS_RADIUS;
-      this.preferredRadius = DEFAULT_TPS_RADIUS;
-      this.baseCameraTarget.set(player.position.x, player.position.y + BACK_PIVOT_UP, player.position.z);
-      this.camera.setTarget(this.baseCameraTarget.clone());
       this.syncCombatHud();
       if (badge) badge.textContent = "Compiling shaders...";
       await yieldFrame();
@@ -603,6 +620,8 @@ export class GameArenaScreen implements IGameScreen {
 
     this.characterManager.attachInput({
       getCameraRight: () => this.getCameraRight(),
+      canAct: () => this.combat?.matchResult === "playing",
+      onStateChange: () => this.syncWeaponStatusHud(),
       onExtraKeyDown: (ev) => {
         if (this.combat?.matchResult !== "playing") return;
         if (ev.key === "1") setMode("idle");
@@ -613,6 +632,7 @@ export class GameArenaScreen implements IGameScreen {
           if (running !== undefined) {
             const badge = document.getElementById("status-badge");
             if (badge) badge.textContent = running ? "SPRINT MODE (Q)" : "COMBAT READY";
+            this.characterManager.syncInputUi();
           }
         }
       },
@@ -624,6 +644,7 @@ export class GameArenaScreen implements IGameScreen {
     this.playerHpName = document.getElementById("player-hp-name");
     this.playerHpText = document.getElementById("player-hp-text");
     this.playerHpFill = document.getElementById("player-hp-fill");
+    this.playerWeaponStatus = document.getElementById("player-weapon-status");
     this.enemyHpHud = document.getElementById("enemy-hp-hud");
     this.enemyHpName = document.getElementById("enemy-hp-name");
     this.enemyHpFill = document.getElementById("enemy-hp-fill");
@@ -690,11 +711,33 @@ export class GameArenaScreen implements IGameScreen {
     return { hitDist: null, hitEnemy: false, collapsed: false };
   }
 
+  private syncWeaponStatusHud(): void {
+    const el = this.playerWeaponStatus;
+    if (!el) return;
+    const player = this.characterManager.player;
+    let label = "";
+    let cls = "";
+    if (player?.isPlasmaMode) {
+      label = "PLASMA ACTIVE";
+      cls = "weapon-plasma";
+    } else if (player?.isMissileMode) {
+      label = "PODS ACTIVE";
+      cls = "weapon-pods";
+    }
+    if (label !== this.lastWeaponLabel) {
+      this.lastWeaponLabel = label;
+      el.textContent = label;
+      el.className = cls;
+      el.style.display = label ? "inline-block" : "none";
+    }
+  }
+
   private syncCombatHud(): void {
     if (!this.combat) return;
     if (this.playerHpHud && this.playerHpHud.style.display !== "block") {
       this.playerHpHud.style.display = "block";
     }
+    this.syncWeaponStatusHud();
 
     const snap = this.combat.getSnapshot();
     if (snap.playerHp !== this.lastPlayerHp) {
@@ -763,12 +806,18 @@ export class GameArenaScreen implements IGameScreen {
     if (this.isResetting || !this.combat) return;
     this.isResetting = true;
     try {
+      this.registerWorldGlow(false);
       this.world?.dispose();
       this.world = await HarborWorld.createAsync(this.scene);
+      this.registerWorldGlow(true);
 
       const player = this.characterManager.player;
       if (player) {
         player.setGuard?.(false);
+        if (player.isPlasmaMode) player.togglePlasmaMode?.();
+        if (player.isMissileMode) player.toggleMissileMode?.();
+        if (player.isRunMode) player.toggleRunMode?.();
+        player.setAimAngles?.(0, 0, 0);
         player.setMode?.("idle");
         player.position.set(0, 0, 12);
         player.rotation.y = 0;
@@ -777,6 +826,10 @@ export class GameArenaScreen implements IGameScreen {
       const botChar = this.enemyBot?.bot;
       if (botChar) {
         botChar.setGuard?.(false);
+        if (botChar.isPlasmaMode) botChar.togglePlasmaMode?.();
+        if (botChar.isMissileMode) botChar.toggleMissileMode?.();
+        if (botChar.isRunMode) botChar.toggleRunMode?.();
+        botChar.setAimAngles?.(0, 0, 0);
         botChar.setMode?.("idle");
         const botSpawn = this.world.getRecommendedBotSpawn();
         botChar.position.set(botSpawn.x, botSpawn.y, botSpawn.z);
@@ -788,16 +841,44 @@ export class GameArenaScreen implements IGameScreen {
       this.lastPlayerHp = -1;
       this.lastBotHp = -1;
       this.lastMatchResult = "";
+      this.lastWeaponLabel = "__dirty__";
       this.beamImpactLocked = false;
       this.botBeamImpactLocked = false;
+      this.aimDelayTimer = 0;
+      this.aimCameraBlend = 0;
+      this.aimCameraEngaged = false;
+      this.cameraTransitionTimer = 0;
+      this.savedRadiusBeforeAim = DEFAULT_TPS_RADIUS;
+      this.savedBetaBeforeAim = DEFAULT_TPS_BETA;
+      this.preferredRadius = DEFAULT_TPS_RADIUS;
+      this.cameraOccluded = false;
+      this.springBlocked = false;
+      this.cameraTrauma = 0;
+
+      const badge = document.getElementById("status-badge");
+      if (badge) {
+        badge.textContent = "COMBAT READY";
+        badge.style.background = "rgba(14, 165, 233, 0.2)";
+        badge.style.color = "#38bdf8";
+      }
+      document.getElementById("btn-idle")?.classList.add("active");
+      document.getElementById("btn-walk")?.classList.remove("active");
+      document.getElementById("btn-turn")?.classList.remove("active");
+      if (this.reticleEl) this.reticleEl.style.display = "none";
+
+      this.camera.lowerBetaLimit = 0.05;
+      this.camera.upperBetaLimit = Math.PI - 0.05;
+      this.camera.inertialAlphaOffset = 0;
+      this.camera.inertialBetaOffset = 0;
+      this.camera.inertialRadiusOffset = 0;
+      if (player) {
+        this.baseCameraTarget.set(player.position.x + BACK_OFFSET_RIGHT, player.position.y + BACK_PIVOT_UP, player.position.z);
+        this.camera.setTarget(this.baseCameraTarget.clone());
+      }
       this.camera.alpha = Math.PI / 2;
       this.camera.beta = DEFAULT_TPS_BETA;
       this.camera.radius = DEFAULT_TPS_RADIUS;
-      this.preferredRadius = DEFAULT_TPS_RADIUS;
-      if (player) {
-        this.baseCameraTarget.set(player.position.x, player.position.y + BACK_PIVOT_UP, player.position.z);
-        this.camera.setTarget(this.baseCameraTarget.clone());
-      }
+      this.characterManager.syncInputUi();
       this.syncCombatHud();
     } finally {
       this.isResetting = false;
@@ -806,6 +887,7 @@ export class GameArenaScreen implements IGameScreen {
 
   public dispose(): void {
     if (this.playerHpHud) this.playerHpHud.style.display = "none";
+    if (this.playerWeaponStatus) this.playerWeaponStatus.style.display = "none";
     if (this.enemyHpHud) this.enemyHpHud.style.display = "none";
     if (this.matchModal) this.matchModal.style.display = "none";
     if (this.resizeObserver) {

@@ -134,8 +134,8 @@ export class CityGridManager {
     ramp.rotation.x = theta;
 
     const rampMat = new StandardMaterial("harborSlopeMat", scene);
-    rampMat.diffuseColor = new Color3(0.12, 0.14, 0.18);
-    rampMat.specularColor = new Color3(0.07, 0.08, 0.11);
+    rampMat.diffuseColor = new Color3(0.09, 0.11, 0.15);
+    rampMat.specularColor = new Color3(0.12, 0.16, 0.22);
     ramp.material = rampMat;
     this.track(ramp, rampMat);
 
@@ -144,8 +144,8 @@ export class CityGridManager {
     crestLip.position.set(0, SEAWALL_DECK_Y + 0.12, SEAWALL_Z);
 
     const lipMat = new StandardMaterial("hazardLipMat", scene);
-    lipMat.diffuseColor = new Color3(0.70, 0.54, 0.08);
-    lipMat.emissiveColor = new Color3(0.22, 0.16, 0.02);
+    lipMat.diffuseColor = new Color3(0.48, 0.36, 0.08);
+    lipMat.emissiveColor = new Color3(0.06, 0.04, 0.008);
     crestLip.material = lipMat;
     this.track(crestLip, lipMat);
   }
@@ -155,9 +155,9 @@ export class CityGridManager {
     deck.position.set(0, SEAWALL_DECK_Y, -345);
 
     const deckMat = new StandardMaterial("cityDeckMat", scene);
-    deckMat.diffuseColor = new Color3(0.06, 0.07, 0.09);
-    deckMat.specularColor = new Color3(0.16, 0.20, 0.24);
-    deckMat.roughness = 0.75;
+    deckMat.diffuseColor = new Color3(0.045, 0.055, 0.075);
+    deckMat.specularColor = new Color3(0.18, 0.23, 0.30);
+    deckMat.roughness = 0.68;
     deck.material = deckMat;
     this.track(deck, deckMat);
   }
@@ -166,8 +166,8 @@ export class CityGridManager {
     // 1. Merged Sidewalk Pads around 1x1, 2x1, 1x2, and 2x2 building blocks
     const padBase = MeshBuilder.CreateBox("sidewalkPadBase", { width: 1, height: 0.24, depth: 1 }, scene);
     const padMat = new StandardMaterial("sidewalkPadMat", scene);
-    padMat.diffuseColor = new Color3(0.14, 0.16, 0.20);
-    padMat.specularColor = new Color3(0.06, 0.06, 0.08);
+    padMat.diffuseColor = new Color3(0.17, 0.165, 0.155);
+    padMat.specularColor = new Color3(0.08, 0.08, 0.08);
     padBase.material = padMat;
     this.track(padBase, padMat);
 
@@ -189,11 +189,12 @@ export class CityGridManager {
       padBase.setEnabled(false);
     }
 
-    // 2. Uniform Yellow Double Centerlines generated strictly from `1` (road) cells
-    const stripeBase = MeshBuilder.CreateBox("roadYellowStripeBase", { width: 0.32, height: 0.04, depth: 9.0 }, scene);
+    // 2. Uniform Road Centerlines generated strictly from `1` (road) cells (weathered gray-white paint)
+    const stripeBase = MeshBuilder.CreateBox("roadYellowStripeBase", { width: 0.55, height: 0.12, depth: 9.0 }, scene);
     const yellowMat = new StandardMaterial("yellowStripeMat", scene);
-    yellowMat.diffuseColor = new Color3(0.85, 0.65, 0.08);
-    yellowMat.emissiveColor = new Color3(0.40, 0.30, 0.04);
+    yellowMat.diffuseColor = new Color3(0.46, 0.47, 0.48);
+    yellowMat.emissiveColor = new Color3(0.04, 0.04, 0.042);
+    yellowMat.zOffset = -2; // Prevent Z-fighting against road deck during camera shake
     stripeBase.material = yellowMat;
     this.track(stripeBase, yellowMat);
 
@@ -219,16 +220,16 @@ export class CityGridManager {
 
         if (isNsCorridor) {
           for (const zOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
-            for (const xOff of [-0.30, 0.30]) {
-              tmpPos.set(cx + xOff, SEAWALL_DECK_Y + 0.03, cz + zOff);
+            for (const xOff of [-0.45, 0.45]) {
+              tmpPos.set(cx + xOff, SEAWALL_DECK_Y + 0.08, cz + zOff);
               Matrix.ComposeToRef(unitScale, qIdentity, tmpPos, tempMat);
               for (let f = 0; f < 16; f++) yellowMatrices.push(tempMat.m[f]);
             }
           }
         } else if (isEwCorridor) {
           for (const xOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
-            for (const zOff of [-0.30, 0.30]) {
-              tmpPos.set(cx + xOff, SEAWALL_DECK_Y + 0.03, cz + zOff);
+            for (const zOff of [-0.45, 0.45]) {
+              tmpPos.set(cx + xOff, SEAWALL_DECK_Y + 0.08, cz + zOff);
               Matrix.ComposeToRef(unitScale, qRot90, tmpPos, tempMat);
               for (let f = 0; f < 16; f++) yellowMatrices.push(tempMat.m[f]);
             }
@@ -247,15 +248,15 @@ export class CityGridManager {
   private createDockContainers(scene: Scene): void {
     const baseMesh = MeshBuilder.CreateBox("containerBase", { width: 12.0, height: 2.6, depth: 2.4 }, scene);
     const containerMat = new StandardMaterial("containerMat", scene);
-    containerMat.diffuseColor = new Color3(0.18, 0.32, 0.52);
-    containerMat.specularColor = new Color3(0.15, 0.18, 0.22);
+    containerMat.diffuseColor = new Color3(0.13, 0.23, 0.38);
+    containerMat.specularColor = new Color3(0.16, 0.20, 0.26);
     baseMesh.material = containerMat;
     this.track(baseMesh, containerMat);
 
     const redMesh = MeshBuilder.CreateBox("containerRedBase", { width: 12.0, height: 2.6, depth: 2.4 }, scene);
     const redMat = new StandardMaterial("containerRedMat", scene);
-    redMat.diffuseColor = new Color3(0.55, 0.18, 0.14);
-    redMat.specularColor = new Color3(0.12, 0.12, 0.12);
+    redMat.diffuseColor = new Color3(0.38, 0.13, 0.11);
+    redMat.specularColor = new Color3(0.12, 0.13, 0.15);
     redMesh.material = redMat;
     this.track(redMesh, redMat);
 

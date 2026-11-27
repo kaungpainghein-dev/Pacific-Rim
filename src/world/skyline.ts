@@ -37,6 +37,7 @@ export class SkylineManager {
   private rubbleMaterial: StandardMaterial;
   private dustMaterial: StandardMaterial;
   private windowTexture: DynamicTexture;
+  private windowEmissiveTexture: DynamicTexture;
 
   private buffers: Record<BuildingArchetype, Float32Array>;
   private rubbleBuffer: Float32Array;
@@ -50,34 +51,37 @@ export class SkylineManager {
 
   constructor(scene: Scene, layout: ICityLayout) {
     this.layout = layout;
-    this.windowTexture = this.createWindowGridTexture(scene);
+    const textures = this.createWindowTextures(scene);
+    this.windowTexture = textures.diffuse;
+    this.windowEmissiveTexture = textures.emissive;
 
     this.material = new StandardMaterial("skylineTowerMat", scene);
     this.material.diffuseTexture = this.windowTexture;
-    this.material.emissiveTexture = this.windowTexture;
-    this.material.specularColor = new Color3(0.35, 0.45, 0.55);
+    this.material.emissiveTexture = this.windowEmissiveTexture;
+    this.material.specularColor = new Color3(0.42, 0.55, 0.72);
+    this.material.specularPower = 52;
 
-    this.lowRise = this.createTowerMesh("tower_lowRise", 38, 76, 2.2, scene);
-    this.midRise = this.createTowerMesh("tower_midRise", 42, 98, 2.8, scene);
-    this.highRise = this.createTowerMesh("tower_highRise", 44, 148, 4.2, scene);
+    this.lowRise = this.createTowerMesh("tower_lowRise", 38, 76, scene);
+    this.midRise = this.createTowerMesh("tower_midRise", 42, 98, scene);
+    this.highRise = this.createTowerMesh("tower_highRise", 44, 148, scene);
 
     // Pooled crushed-rubble slab revealed once a building collapses
     this.rubbleMaterial = new StandardMaterial("skylineRubbleMat", scene);
-    this.rubbleMaterial.diffuseColor = new Color3(0.14, 0.14, 0.16);
-    this.rubbleMaterial.specularColor = new Color3(0.06, 0.06, 0.08);
-    this.rubbleMaterial.emissiveColor = new Color3(0.08, 0.03, 0.01);
+    this.rubbleMaterial.diffuseColor = new Color3(0.10, 0.11, 0.13);
+    this.rubbleMaterial.specularColor = new Color3(0.08, 0.10, 0.12);
+    this.rubbleMaterial.emissiveColor = new Color3(0.04, 0.015, 0.005);
 
     this.rubbleMesh = MeshBuilder.CreateBox("tower_rubble", { width: 38, height: 2.2, depth: 38 }, scene);
     this.rubbleMesh.material = this.rubbleMaterial;
     this.rubbleMesh.isPickable = false;
 
     this.dustMaterial = new StandardMaterial("collapseDustMat", scene);
-    this.dustMaterial.diffuseColor = new Color3(0.28, 0.28, 0.30);
-    this.dustMaterial.emissiveColor = new Color3(0.18, 0.08, 0.03);
+    this.dustMaterial.diffuseColor = new Color3(0.20, 0.22, 0.26);
+    this.dustMaterial.emissiveColor = new Color3(0.06, 0.03, 0.015);
     this.dustMaterial.alpha = 0.65;
 
     for (let i = 0; i < COLLAPSE_POOL_SIZE; i++) {
-      const proxy = this.createTowerMesh(`collapseProxy_${i}`, 1, 1, 2.8, scene);
+      const proxy = this.createTowerMesh(`collapseProxy_${i}`, 1, 1, scene, 4.5);
       proxy.isPickable = false;
       proxy.setEnabled(false);
 
@@ -127,9 +131,12 @@ export class SkylineManager {
     name: string,
     width: number,
     height: number,
-    vRepeat: number,
-    scene: Scene
+    scene: Scene,
+    vRepeatOverride?: number
   ): Mesh {
+    const uRepeat = 2;
+    // Quantize vertical repeat to 1/8th tiles (8x8 window grid) so top/bottom floors never clip mid-pane
+    const vRepeat = vRepeatOverride ?? Math.round((height / width) * uRepeat * 8) / 8;
     const roofUV = new Vector4(0, 0, 0.01, 0.01);
     const mesh = MeshBuilder.CreateBox(
       name,
@@ -137,17 +144,29 @@ export class SkylineManager {
         width,
         height,
         depth: width,
+        updatable: true,
         faceUV: [
-          new Vector4(0, 0, 2.0, vRepeat),
-          new Vector4(0, 0, 2.0, vRepeat),
-          new Vector4(0, 0, 2.0, vRepeat),
-          new Vector4(0, 0, 2.0, vRepeat),
+          new Vector4(0, 0, uRepeat, vRepeat),
+          new Vector4(0, 0, uRepeat, vRepeat),
+          new Vector4(0, 0, vRepeat, uRepeat), // Pre-swapped for +X/-X Babylon rotated UV axes
+          new Vector4(0, 0, vRepeat, uRepeat),
           roofUV,
           roofUV,
         ],
       },
       scene
     );
+    // Babylon CreateBox swaps U/V on faces 2 (+X) and 3 (-X); flip them back so windows stay square on all 4 sides
+    const uv = mesh.getVerticesData("uv");
+    if (uv) {
+      for (let vi = 8; vi < 16; vi++) {
+        const uIdx = vi * 2;
+        const prevU = uv[uIdx];
+        uv[uIdx] = uv[uIdx + 1];
+        uv[uIdx + 1] = prevU;
+      }
+      mesh.updateVerticesData("uv", uv);
+    }
     mesh.material = this.material;
     return mesh;
   }
@@ -449,28 +468,32 @@ export class SkylineManager {
     }
   }
 
-  private createWindowGridTexture(scene: Scene): DynamicTexture {
-    const tex = new DynamicTexture("skyscraperWindows", 512, scene, false);
-    const ctx = tex.getContext();
+  private createWindowTextures(scene: Scene): { diffuse: DynamicTexture; emissive: DynamicTexture } {
+    const size = 512;
+    const diffuse = new DynamicTexture("skyscraperWindowsDiff", size, scene, false);
+    const emissive = new DynamicTexture("skyscraperWindowsEmis", size, scene, false);
+    const dCtx = diffuse.getContext();
+    const eCtx = emissive.getContext();
 
-    ctx.fillStyle = "#070b10";
-    ctx.fillRect(0, 0, 512, 512);
+    // Moody blue-black storm steel facade on diffuse; pure black non-glowing base on emissive
+    dCtx.fillStyle = "#080d14";
+    dCtx.fillRect(0, 0, size, size);
+    eCtx.fillStyle = "#000000";
+    eCtx.fillRect(0, 0, size, size);
 
-    const cols = 6;
-    const rows = 10;
-    const cellW = 512 / cols;
-    const cellH = 512 / rows;
-    const windowH = cellH * 0.62;
-    const windowW = cellW * 0.72;
-    const padX = (cellW - windowW) / 2;
-    const padY = cellH * 0.22;
+    const cols = 8;
+    const rows = 8;
+    const cell = size / cols; // 64px square cells
+    const winSize = 40;       // Exact square window panes
+    const pad = (cell - winSize) * 0.5;
 
+    // Realistic soft bulb-white / warm & neutral office fluorescent tones
     const officePalettes = [
-      { tint: "rgba(255, 224, 153, " },
-      { tint: "rgba(255, 209, 102, " },
-      { tint: "rgba(226, 234, 252, " },
-      { tint: "rgba(144, 224, 239, " },
-    ];
+      [246, 238, 222],
+      [238, 232, 218],
+      [240, 243, 246],
+      [226, 224, 216],
+    ] as const;
 
     let seed = 2026;
     const rnd = () => {
@@ -479,44 +502,80 @@ export class SkylineManager {
     };
 
     for (let r = 0; r < rows; r++) {
-      const floorLit = rnd() > 0.35;
-      const floorPalette = officePalettes[Math.floor(rnd() * officePalettes.length)];
+      // Subtle floor spandrel & vertical structural mullion seams
+      dCtx.fillStyle = "#121d2b";
+      dCtx.fillRect(0, r * cell, size, 4);
+
+      const floorLit = rnd() > 0.52;
+      const [cr, cg, cb] = officePalettes[Math.floor(rnd() * officePalettes.length)];
       let inCluster = false;
       let clusterLength = 0;
 
       for (let c = 0; c < cols; c++) {
-        if (floorLit && !inCluster && rnd() > 0.38) {
-          inCluster = true;
-          clusterLength = 1 + Math.floor(rnd() * 3);
+        if (r === 0) {
+          dCtx.fillStyle = "#0e1724";
+          dCtx.fillRect(c * cell, 0, 2, size);
         }
 
-        const x = c * cellW + padX;
-        const y = r * cellH + padY;
+        if (floorLit && !inCluster && rnd() > 0.62) {
+          inCluster = true;
+          clusterLength = 1 + Math.floor(rnd() * 2);
+        }
+
+        const x = c * cell + pad;
+        const y = r * cell + pad;
 
         if (inCluster && clusterLength > 0) {
           clusterLength--;
           if (clusterLength <= 0) inCluster = false;
 
-          const alpha = 0.60 + rnd() * 0.38;
-          ctx.fillStyle = floorPalette.tint + alpha + ")";
-          ctx.fillRect(x, y, windowW, windowH);
+          const intensity = 0.50 + rnd() * 0.34;
+          const coreAlpha = Math.min(1, intensity + 0.14);
+          const edgeAlpha = intensity * 0.52;
 
-          ctx.fillStyle = "rgba(10, 16, 24, 0.4)";
-          ctx.fillRect(x, y + windowH * 0.48, windowW, 2);
+          // Ceiling-bulb radial falloff + baked outer bloom so each lit pane reads as an actual light source
+          const cx = x + winSize * 0.5;
+          const cy = y + winSize * 0.36;
+          const eGrad = eCtx.createRadialGradient(cx, cy, 2, cx, y + winSize * 0.5, winSize * 0.85);
+          eGrad.addColorStop(0, `rgba(255, 252, 244, ${coreAlpha.toFixed(2)})`);
+          eGrad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${intensity.toFixed(2)})`);
+          eGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${edgeAlpha.toFixed(2)})`);
+
+          const dGrad = dCtx.createRadialGradient(cx, cy, 2, cx, y + winSize * 0.5, winSize * 0.85);
+          dGrad.addColorStop(0, `rgba(255, 252, 244, ${Math.min(1, coreAlpha * 0.92).toFixed(2)})`);
+          dGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${(intensity * 0.72).toFixed(2)})`);
+          dCtx.fillStyle = dGrad;
+          dCtx.fillRect(x, y, winSize, winSize);
+
+          eCtx.save();
+          eCtx.shadowBlur = 8;
+          eCtx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, ${(intensity * 0.75).toFixed(2)})`;
+          eCtx.fillStyle = eGrad;
+          eCtx.fillRect(x, y, winSize, winSize);
+          eCtx.restore();
+
+          // Thin center transom bar (unshadowed) keeps architectural framing crisp
+          eCtx.fillStyle = "rgba(0, 0, 0, 0.72)";
+          eCtx.fillRect(x, y + winSize * 0.48, winSize, 2);
         } else {
-          ctx.fillStyle = "rgba(22, 32, 45, 0.55)";
-          ctx.fillRect(x, y, windowW, windowH);
+          dCtx.fillStyle = "#192a40";
+          dCtx.fillRect(x, y, winSize, winSize);
+          dCtx.fillStyle = "rgba(48, 74, 108, 0.42)";
+          dCtx.fillRect(x, y, winSize, winSize * 0.35);
         }
-      }
 
-      ctx.fillStyle = "#0c131c";
-      ctx.fillRect(0, r * cellH, 512, 3);
+        dCtx.fillStyle = "rgba(6, 10, 16, 0.65)";
+        dCtx.fillRect(x, y + winSize * 0.48, winSize, 2);
+      }
     }
 
-    tex.update();
-    tex.wrapU = Texture.WRAP_ADDRESSMODE;
-    tex.wrapV = Texture.WRAP_ADDRESSMODE;
-    return tex;
+    diffuse.update();
+    emissive.update();
+    diffuse.wrapU = Texture.WRAP_ADDRESSMODE;
+    diffuse.wrapV = Texture.WRAP_ADDRESSMODE;
+    emissive.wrapU = Texture.WRAP_ADDRESSMODE;
+    emissive.wrapV = Texture.WRAP_ADDRESSMODE;
+    return { diffuse, emissive };
   }
 
   public dispose(): void {
@@ -532,5 +591,6 @@ export class SkylineManager {
     this.rubbleMaterial.dispose();
     this.dustMaterial.dispose();
     this.windowTexture.dispose();
+    this.windowEmissiveTexture.dispose();
   }
 }
