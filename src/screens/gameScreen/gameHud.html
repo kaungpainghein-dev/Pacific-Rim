@@ -1,23 +1,30 @@
 <div id="player-hud-wrap">
-  <div id="player-hp-hud">
-    <div class="hp-hud-row">
-      <span id="player-hp-name">Gipsy Danger</span>
-      <span id="player-hp-text">1000 / 1000</span>
-    </div>
-    <div class="hp-track"><div id="player-hp-fill"></div></div>
+  <div id="player-portrait-frame">
+    <img id="player-portrait" src="/assets/jipseyDangerProfile.jpg" alt="Gipsy Danger" />
   </div>
-  <div id="player-weapon-status"></div>
+  <div class="player-hud-meta">
+    <div id="player-hp-hud">
+      <div class="hp-hud-row">
+        <span id="player-hp-name">Gipsy Danger</span>
+        <span id="player-hp-text">1000 / 1000</span>
+      </div>
+      <div class="hp-track"><div id="player-hp-fill"></div></div>
+    </div>
+    <div id="player-weapon-status"></div>
+  </div>
 </div>
 <div id="enemy-hp-hud">
   <div id="enemy-hp-name">Obsidian Fury</div>
   <div id="enemy-hp-track"><div id="enemy-hp-fill"></div></div>
 </div>
 <div id="match-result-modal">
-  <h2 id="match-result-title">VICTORY</h2>
-  <p id="match-result-sub">Enemy Jaeger neutralized.</p>
-  <div class="match-result-actions">
-    <button id="btn-next-fight" class="active" type="button">Next fight</button>
-    <button id="btn-exit-arena" type="button">Exit</button>
+  <div class="match-result-inner">
+    <h2 id="match-result-title">VICTORY</h2>
+    <p id="match-result-sub">Enemy Jaeger neutralized.</p>
+    <div class="match-result-actions">
+      <button id="btn-next-fight" class="active" type="button">Next fight</button>
+      <button id="btn-exit-arena" type="button">Exit</button>
+    </div>
   </div>
 </div>
 <div id="plasma-reticle"></div>

@@ -355,7 +355,7 @@ export class GipsyDanger implements ICharacter {
       }
 
       const moveScale = isForwardSprint ? 1 : this.animator.getSideWalkMoveFactor();
-      const baseSpeed = isForwardSprint ? 34.0 : this.animator.isRunMode ? 22.0 : 14.5;
+      const baseSpeed = isForwardSprint ? 34.0 : this.animator.isRunMode ? 26.5 : 18.5;
       const newX = this.meshes[0].position.x + dir.x * baseSpeed * moveScale * deltaTime;
       const newZ = this.meshes[0].position.z + dir.z * baseSpeed * moveScale * deltaTime;
       const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
@@ -388,7 +388,7 @@ export class GipsyDanger implements ICharacter {
       if (this.animator.mode !== "turn") {
         this.animator.mode = "turn";
       }
-      const rootTurnRate = 1.20 * getTurnRootFactor(this.animator.turnTime);
+      const rootTurnRate = 1.85 * getTurnRootFactor(this.animator.turnTime);
       this.meshes[0].rotation.y += dirSign * Math.min(rootTurnRate * deltaTime, Math.abs(diff));
 
       const elevation = getElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
@@ -398,7 +398,7 @@ export class GipsyDanger implements ICharacter {
     }
 
     // 3. Aligned or active curving: Walk or Run forward and smoothly steer heading toward target
-    const steerSpeed = isMoving ? 2.5 : 8.0;
+    const steerSpeed = isMoving ? 3.2 : 6.0;
     this.meshes[0].rotation.y += Math.sign(diff) * Math.min(Math.abs(diff), deltaTime * steerSpeed);
     if (this.animator.mode !== moveMode) {
       this.animator.mode = moveMode;

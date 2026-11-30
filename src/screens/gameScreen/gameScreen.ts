@@ -454,6 +454,11 @@ export class GameArenaScreen implements IGameScreen {
       this.beamImpactLocked = false;
       this.botBeamImpactLocked = false;
       if (this.playerHpName) this.playerHpName.textContent = defLabel;
+      const portrait = document.getElementById("player-portrait") as HTMLImageElement | null;
+      if (portrait) {
+        portrait.src = charId === "obsidian" ? "/assets/obsidianFuryProfile.jpg" : "/assets/jipseyDangerProfile.jpg";
+        portrait.alt = defLabel;
+      }
       if (this.enemyHpName) this.enemyHpName.textContent = botLabel;
 
       const player = await this.characterManager.loadCharacter(
@@ -759,7 +764,6 @@ export class GameArenaScreen implements IGameScreen {
             : "Your Jaeger has fallen. Ready to redeploy?";
         }
         if (this.matchModal) {
-          this.matchModal.style.borderColor = won ? "#38bdf8" : "#ef4444";
           this.matchModal.style.display = "block";
         }
       }

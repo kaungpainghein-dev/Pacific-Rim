@@ -163,7 +163,10 @@ export class StormSky {
 
     for (let i = 0; i < 650; i++) {
       const x = rnd() * w;
-      const y = rnd() * (h * 0.46);
+      // Weight latitude toward mid-sky so stars don't cluster or pinch at the zenith pole
+      const uLat = 0.10 + Math.sqrt(rnd()) * 0.36;
+      const y = uLat * h;
+      const sinTheta = Math.max(0.25, Math.sin(uLat * Math.PI));
       const horizonFade = 1 - Math.max(0, (y - h * 0.30) / (h * 0.16));
       const radius = 0.6 + rnd() * 1.1;
       const alpha = (0.35 + rnd() * 0.65) * horizonFade;
@@ -171,9 +174,13 @@ export class StormSky {
       ctx.fillStyle = cool
         ? `rgba(210, 228, 255, ${alpha.toFixed(2)})`
         : `rgba(255, 248, 232, ${alpha.toFixed(2)})`;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(1 / sinTheta, 1);
       ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     }
 
     // CreateSphere uses v=0 at +Y zenith when useOpenGLOrientationForUV is false, so keep invertY=false
@@ -266,13 +273,15 @@ export class StormSky {
     for (let i = 0; i < 95; i++) {
       const cx = rnd() * w;
       const ry = 18 + rnd() * 34;
+      const minCy = h * 0.14 + ry;
       const maxCy = h * 0.44 - ry;
-      const cy = 24 + rnd() * Math.max(20, maxCy - 24);
+      const cy = minCy + rnd() * Math.max(20, maxCy - minCy);
       const rx = 50 + rnd() * 90;
       const rim = rnd() > 0.55;
       const innerColor = rim ? "48, 72, 108" : "20, 32, 54";
+      const zenithFade = Math.max(0, Math.min(1, (cy - minCy) / (h * 0.08)));
       const horizonFade = Math.max(0, Math.min(1, (maxCy - cy) / (h * 0.14)));
-      const alpha = (0.28 + rnd() * 0.34) * horizonFade;
+      const alpha = (0.28 + rnd() * 0.34) * zenithFade * horizonFade;
 
       // Wrap across horizontal seam (u=0..1) so dome rotation stays seamless
       for (const ox of [-w, 0, w]) {
