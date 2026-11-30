@@ -2,8 +2,9 @@ import { Engine } from "@babylonjs/core/Engines/engine";
 import "@babylonjs/loaders/glTF";
 
 import type { IGameScreen, ScreenId } from "./screens/types";
-import { DevSandboxScreen } from "./screens/devSandboxScreen";
-import { GameArenaScreen } from "./screens/gameArenaScreen";
+import { DevSandboxScreen } from "./screens/devScreen/devScreen";
+import { GameArenaScreen } from "./screens/gameScreen/gameScreen";
+import { mountSharedUi } from "./ui/sharedUi";
 
 class PacificRimApp {
   private canvas: HTMLCanvasElement;
@@ -12,6 +13,7 @@ class PacificRimApp {
   private isSwitching: boolean = false;
 
   constructor() {
+    mountSharedUi();
     this.canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
     this.engine = new Engine(this.canvas, false, {
       alpha: false,

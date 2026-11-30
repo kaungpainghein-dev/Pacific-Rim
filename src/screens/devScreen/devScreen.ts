@@ -7,11 +7,21 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
-import { Inspector } from "@babylonjs/inspector";
+import { ShowInspector, type InspectorToken } from "@babylonjs/inspector";
 
-import type { GroundElevationResolver } from "../characters/common/types";
-import { CharacterManager, type CharacterId } from "../characters/characterManager";
-import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
+import type { GroundElevationResolver } from "../../characters/common/types";
+import { CharacterManager, type CharacterId } from "../../characters/characterManager";
+import {
+  mountScreenSlots,
+  setCharActive,
+  setJaegerHeader,
+  setModelStats,
+  setStatusBadge,
+  unmountScreenSlots,
+} from "../../ui/sharedUi";
+import { createFpsDetector, type IGameScreen, type ScreenId } from "../types";
+import "./devScreen.css";
+import devSidebarHtml from "./devScreen.html?raw";
 
 const SANDBOX_FLAT_GROUND: GroundElevationResolver = () => ({
   y: 0,
@@ -27,6 +37,7 @@ export class DevSandboxScreen implements IGameScreen {
   private canvas: HTMLCanvasElement;
   private camera!: ArcRotateCamera;
   private readonly characterManager: CharacterManager;
+  private inspectorToken: InspectorToken | null = null;
   private cameraTrauma: number = 0;
   private readonly baseCameraTarget: Vector3 = new Vector3(0, 44, 0);
   private readonly updateFps: (deltaTime: number) => void;
@@ -50,7 +61,7 @@ export class DevSandboxScreen implements IGameScreen {
   }
 
   public async init(): Promise<void> {
-    this.setDevUiVisible(true);
+    mountScreenSlots(devSidebarHtml);
     this.initCamera();
     this.initLighting();
     this.initEnvironment();
@@ -183,20 +194,13 @@ export class DevSandboxScreen implements IGameScreen {
   private async loadCharacter(charId: CharacterId): Promise<void> {
     if (this.characterManager.isLoading) return;
 
-    const badge = document.getElementById("status-badge");
-    const stats = document.getElementById("model-stats");
-
     this.manualLoopMode = "none";
     this.guardToggled = false;
     this.syncCharacterUi(charId);
     this.syncModeButtons("idle");
 
     const label = charId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
-    if (badge) {
-      badge.textContent = `Loading ${label}...`;
-      badge.style.background = "rgba(56, 189, 248, 0.15)";
-      badge.style.color = "#38bdf8";
-    }
+    setStatusBadge(`Loading ${label}...`, "loading");
 
     try {
       const player = await this.characterManager.loadCharacter(
@@ -214,9 +218,7 @@ export class DevSandboxScreen implements IGameScreen {
             this.cameraTrauma = Math.min(2.2, this.cameraTrauma + impulse);
           },
         },
-        (pct) => {
-          if (badge) badge.textContent = `Downloading ${pct}%`;
-        }
+        (pct) => setStatusBadge(`Downloading ${pct}%`, "loading")
       );
 
       if ("onMissileHitCheck" in player) {
@@ -240,29 +242,17 @@ export class DevSandboxScreen implements IGameScreen {
       this.camera.target.copyFrom(this.baseCameraTarget);
       this.camera.radius = 130;
 
-      if (badge) {
-        badge.textContent = "ONLINE // READY";
-        badge.style.background = "rgba(34, 197, 94, 0.2)";
-        badge.style.color = "#4ade80";
-      }
-      if (stats) {
-        const def = this.characterManager.activeDefinition;
-        stats.innerHTML = `
-          Height: <b>${def.heightM}m</b> | Width: <b>${def.widthM}m</b><br/>
-          Meshes: <b>${player.meshes.length}</b> | Bones: <b>${player.skeleton.bones.length}</b><br/>
-          Procedural Animation: <b style="color: #38bdf8;">Active</b>
-        `;
-      }
+      setStatusBadge("ONLINE // READY", "ready");
+      const def = this.characterManager.activeDefinition;
+      setModelStats(`
+        Height: <b>${def.heightM}m</b> | Width: <b>${def.widthM}m</b><br/>
+        Meshes: <b>${player.meshes.length}</b> | Bones: <b>${player.skeleton.bones.length}</b><br/>
+        Procedural Animation: <b style="color: #38bdf8;">Active</b>
+      `);
     } catch (err: any) {
       console.error("[DevSandbox] Model load error:", err);
-      if (badge) {
-        badge.textContent = "LOAD ERROR";
-        badge.style.background = "rgba(239, 68, 68, 0.2)";
-        badge.style.color = "#f87171";
-      }
-      if (stats) {
-        stats.innerHTML = `<span style="color: #f87171; font-weight: bold;">Error: ${err?.message || JSON.stringify(err)}</span>`;
-      }
+      setStatusBadge("LOAD ERROR", "error");
+      setModelStats(`<span style="color: #f87171; font-weight: bold;">Error: ${err?.message || JSON.stringify(err)}</span>`);
     }
   }
 
@@ -302,13 +292,8 @@ export class DevSandboxScreen implements IGameScreen {
 
   private syncCharacterUi(charId: CharacterId = this.characterManager.activeId): void {
     const def = this.characterManager.activeDefinition;
-    document.getElementById("btn-char-gipsy")?.classList.toggle("active", charId === "gipsy");
-    document.getElementById("btn-char-obsidian")?.classList.toggle("active", charId === "obsidian");
-
-    const title = document.getElementById("jaeger-title");
-    if (title) {
-      title.innerHTML = `<span>${def.badgeIcon}</span> ${def.displayName} // ${def.subtitle}`;
-    }
+    setCharActive(charId);
+    setJaegerHeader(def);
 
     const btnPunch = document.getElementById("btn-punch");
     if (btnPunch) btnPunch.textContent = def.controls.attackLabel;
@@ -347,12 +332,6 @@ export class DevSandboxScreen implements IGameScreen {
       btnSideWalk.textContent =
         active === "sidewalk" ? (this.devSideWalkDir > 0 ? "SideWalk R (4)" : "SideWalk L (4)") : "SideWalk (4)";
     }
-  }
-
-  private setDevUiVisible(visible: boolean): void {
-    document.querySelectorAll<HTMLElement>(".dev-only").forEach((el) => {
-      el.style.display = visible ? "" : "none";
-    });
   }
 
   private initInputs(): void {
@@ -401,14 +380,25 @@ export class DevSandboxScreen implements IGameScreen {
     }
 
     if (btnInspector) {
-      btnInspector.style.display = "";
       btnInspector.classList.remove("active");
       btnInspector.onclick = () => {
-        if (Inspector.IsVisible) {
-          Inspector.Hide();
+        if (this.inspectorToken && !this.inspectorToken.isDisposed) {
+          void this.inspectorToken.dispose();
+          this.inspectorToken = null;
           btnInspector.classList.remove("active");
         } else {
-          Inspector.Show(this.scene, { embedMode: true });
+          this.inspectorToken = ShowInspector(this.scene, {
+            layoutMode: "inline",
+            // Keep inspector panes on the right so they clear the left #ui-overlay sidebar
+            sidePaneRemapper: (pane) => ({
+              horizontalLocation: "right",
+              verticalLocation: pane.horizontalLocation === "right" ? "bottom" : "top",
+            }),
+          });
+          this.inspectorToken.onDisposed.addOnce(() => {
+            this.inspectorToken = null;
+            btnInspector.classList.remove("active");
+          });
           btnInspector.classList.add("active");
         }
       };
@@ -432,34 +422,15 @@ export class DevSandboxScreen implements IGameScreen {
   }
 
   public dispose(): void {
-    if (Inspector.IsVisible) Inspector.Hide();
-
-    this.setDevUiVisible(false);
-    const title = document.getElementById("jaeger-title");
-    if (title) title.innerHTML = `<span>⚡</span> Gipsy Danger // Mark-3`;
-    const btnPunch = document.getElementById("btn-punch");
-    if (btnPunch) btnPunch.textContent = "Punch (Space)";
-
-    const cleanupIds = [
-      "btn-char-gipsy",
-      "btn-char-obsidian",
-      "btn-idle",
-      "btn-walk",
-      "btn-run",
-      "btn-turn",
-      "btn-sidewalk",
-      "btn-guard",
-      "btn-punch",
-      "btn-ranged-arm",
-      "btn-ranged",
-      "btn-strafe-lock",
-      "btn-inspector",
-    ];
-    for (const id of cleanupIds) {
+    if (this.inspectorToken && !this.inspectorToken.isDisposed) {
+      void this.inspectorToken.dispose();
+    }
+    this.inspectorToken = null;
+    for (const id of ["btn-char-gipsy", "btn-char-obsidian"]) {
       const el = document.getElementById(id);
       if (el) el.onclick = null;
     }
-    document.getElementById("btn-inspector")?.classList.remove("active");
+    unmountScreenSlots();
     this.characterManager.dispose();
     this.scene.dispose();
   }

@@ -1,0 +1,78 @@
+import "./shared.css";
+import sharedSidebarHtml from "./sharedSidebar.html?raw";
+import topRightHudHtml from "./topRightHud.html?raw";
+import mobileControlsHtml from "./mobileControls.html?raw";
+import type { CharacterId, ICharacterDefinition } from "../characters/characterManager";
+
+/**
+ * Mounts persistent shared chrome (sidebar frame, top-right HUD, mobile controls) once without touching #renderCanvas.
+ */
+export function mountSharedUi(): void {
+  const overlay = document.getElementById("ui-overlay");
+  if (overlay && overlay.childElementCount === 0) {
+    overlay.innerHTML = sharedSidebarHtml;
+  }
+
+  const viewport = document.getElementById("viewport-wrap");
+  if (viewport) {
+    if (!document.getElementById("top-right-hud")) {
+      viewport.insertAdjacentHTML("beforeend", topRightHudHtml);
+    }
+    if (!document.getElementById("mobile-controls")) {
+      viewport.insertAdjacentHTML("beforeend", mobileControlsHtml);
+    }
+  }
+}
+
+export function mountScreenSlots(sidebarHtml: string, hudHtml: string = ""): void {
+  const sidebarSlot = document.getElementById("screen-sidebar-slot");
+  if (sidebarSlot) sidebarSlot.innerHTML = sidebarHtml;
+
+  const hudSlot = document.getElementById("screen-hud-slot");
+  if (hudSlot) hudSlot.innerHTML = hudHtml;
+}
+
+export function unmountScreenSlots(): void {
+  const sidebarSlot = document.getElementById("screen-sidebar-slot");
+  if (sidebarSlot) sidebarSlot.innerHTML = "";
+
+  const hudSlot = document.getElementById("screen-hud-slot");
+  if (hudSlot) hudSlot.innerHTML = "";
+}
+
+export function setCharActive(charId: CharacterId): void {
+  document.getElementById("btn-char-gipsy")?.classList.toggle("active", charId === "gipsy");
+  document.getElementById("btn-char-obsidian")?.classList.toggle("active", charId === "obsidian");
+}
+
+export function setJaegerHeader(def: Pick<ICharacterDefinition, "badgeIcon" | "displayName" | "subtitle">): void {
+  const title = document.getElementById("jaeger-title");
+  if (title) title.innerHTML = `<span>${def.badgeIcon}</span> ${def.displayName} // ${def.subtitle}`;
+}
+
+export function setStatusBadge(
+  text: string,
+  tone: "loading" | "ready" | "error" | "arena" = "loading"
+): void {
+  const badge = document.getElementById("status-badge");
+  if (!badge) return;
+  badge.textContent = text;
+  if (tone === "ready") {
+    badge.style.background = "rgba(34, 197, 94, 0.2)";
+    badge.style.color = "#4ade80";
+  } else if (tone === "error") {
+    badge.style.background = "rgba(239, 68, 68, 0.2)";
+    badge.style.color = "#f87171";
+  } else if (tone === "arena") {
+    badge.style.background = "rgba(14, 165, 233, 0.2)";
+    badge.style.color = "#38bdf8";
+  } else {
+    badge.style.background = "rgba(56, 189, 248, 0.15)";
+    badge.style.color = "#38bdf8";
+  }
+}
+
+export function setModelStats(html: string): void {
+  const stats = document.getElementById("model-stats");
+  if (stats) stats.innerHTML = html;
+}

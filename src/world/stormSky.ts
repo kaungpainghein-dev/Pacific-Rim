@@ -176,7 +176,9 @@ export class StormSky {
       ctx.fill();
     }
 
-    tex.update();
+    // CreateSphere uses v=0 at +Y zenith when useOpenGLOrientationForUV is false, so keep invertY=false
+    tex.update(false);
+    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
     this.textures.push(tex);
     return tex;
   }
@@ -291,7 +293,8 @@ export class StormSky {
       }
     }
 
-    tex.update();
+    // Match CreateSphere v=0 at +Y zenith (invertY=false) so clouds stay in the upper hemisphere
+    tex.update(false);
     tex.hasAlpha = true;
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.CLAMP_ADDRESSMODE;

@@ -216,10 +216,14 @@ export class CityGridManager {
     }
 
     // 2. Flat Road Markings (zero-height decals with zOffset so lines sit flush on asphalt)
-    const stripeBase = MeshBuilder.CreateGround("roadYellowStripeBase", { width: 0.55, height: 9.0, subdivisions: 1 }, scene);
-    const stripeMat = new StandardMaterial("yellowStripeMat", scene);
-    stripeMat.diffuseColor = new Color3(0.50, 0.52, 0.54);
-    stripeMat.emissiveColor = new Color3(0.04, 0.04, 0.045);
+    const markingTex = this.createRoadMarkingTexture(scene);
+    const stripeBase = MeshBuilder.CreateGround("roadStripeBase", { width: 0.55, height: 9.0, subdivisions: 1 }, scene);
+    const stripeMat = new StandardMaterial("roadStripeMat", scene);
+    stripeMat.diffuseTexture = markingTex;
+    stripeMat.emissiveTexture = markingTex;
+    // Warm off-white compensation so blue storm lighting renders weathered dusty white instead of cyan
+    stripeMat.diffuseColor = new Color3(1.0, 0.74, 0.55);
+    stripeMat.emissiveColor = new Color3(0.16, 0.13, 0.095);
     stripeMat.specularColor = Color3.Black();
     stripeMat.zOffset = -4;
     stripeBase.material = stripeMat;
@@ -465,6 +469,36 @@ export class CityGridManager {
         d[idx + 3] = 255;
       }
     }
+    ctx.putImageData(img, 0, 0);
+    tex.update();
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    this.textures.push(tex);
+    return tex;
+  }
+
+  private createRoadMarkingTexture(scene: Scene): DynamicTexture {
+    const size = 128;
+    const tex = new DynamicTexture("roadMarkingPaintTex", size, scene, false);
+    const ctx = tex.getContext();
+    const img = ctx.getImageData(0, 0, size, size);
+    let seed = 6731;
+    const rnd = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+
+    for (let i = 0; i < size * size; i++) {
+      const grain = (rnd() - 0.5) * 24;
+      const dust = rnd() < 0.16 ? -24 - rnd() * 26 : 0;
+      const val = Math.max(132, Math.min(234, Math.round(212 + grain + dust)));
+      const idx = i * 4;
+      img.data[idx] = Math.min(238, val + 4);
+      img.data[idx + 1] = Math.min(235, val + 1);
+      img.data[idx + 2] = Math.max(122, val - 6);
+      img.data[idx + 3] = 255;
+    }
+
     ctx.putImageData(img, 0, 0);
     tex.update();
     tex.wrapU = Texture.WRAP_ADDRESSMODE;

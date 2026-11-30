@@ -10,15 +10,26 @@ import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 
-import { CharacterManager, type CharacterId } from "../characters/characterManager";
-import type { ICharacter } from "../characters/common/types";
-import { JaegerBotController } from "../ai/jaegerBot";
-import { CombatSystem } from "../combat/combatSystem";
-import type { CombatSide, MatchResult } from "../combat/types";
-import { HarborWorld } from "../world/harborWorld";
-import { StormSky } from "../world/stormSky";
-import { getGroundElevation } from "../world/cityGrid";
-import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
+import { CharacterManager, type CharacterId } from "../../characters/characterManager";
+import type { ICharacter } from "../../characters/common/types";
+import { JaegerBotController } from "../../ai/jaegerBot";
+import { CombatSystem } from "../../combat/combatSystem";
+import type { CombatSide, MatchResult } from "../../combat/types";
+import { HarborWorld } from "../../world/harborWorld";
+import { StormSky } from "../../world/stormSky";
+import { getGroundElevation } from "../../world/cityGrid";
+import { createFpsDetector, type IGameScreen, type ScreenId } from "../types";
+import {
+  mountScreenSlots,
+  unmountScreenSlots,
+  setCharActive,
+  setJaegerHeader,
+  setStatusBadge,
+  setModelStats,
+} from "../../ui/sharedUi";
+import "./gameScreen.css";
+import gameSidebarHtml from "./gameSidebar.html?raw";
+import gameHudHtml from "./gameHud.html?raw";
 
 function yieldFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -103,8 +114,6 @@ export class GameArenaScreen implements IGameScreen {
     this.scene = new Scene(this.engine);
     this.scene.skipPointerMovePicking = true;
     this.scene.doNotHandleCursors = true;
-    this.reticleEl = document.getElementById("plasma-reticle");
-    this.cacheHudElements();
     this.syncViewportSize();
     this.resizeObserver = this.engine.onResizeObservable.add(() => this.syncViewportSize());
     this.characterManager = new CharacterManager(this.scene);
@@ -120,13 +129,17 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   public async init(): Promise<void> {
+    mountScreenSlots(gameSidebarHtml, gameHudHtml);
+    this.reticleEl = document.getElementById("plasma-reticle");
+    this.cacheHudElements();
+
     this.initCamera();
     this.initLighting();
     await yieldFrame();
 
-    const badge = document.getElementById("status-badge");
+    setStatusBadge("Deploying world...", "loading");
     this.world = await HarborWorld.createAsync(this.scene, (stage) => {
-      if (badge) badge.textContent = `Deploying ${stage}...`;
+      setStatusBadge(`Deploying ${stage}...`, "loading");
     });
 
     const charParam = new URLSearchParams(window.location.search).get("char");
@@ -407,12 +420,8 @@ export class GameArenaScreen implements IGameScreen {
   public async loadPlayer(charId: CharacterId = "gipsy"): Promise<void> {
     if (this.characterManager.isLoading) return;
 
-    const badge = document.getElementById("status-badge");
-    const stats = document.getElementById("model-stats");
     const defLabel = charId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
-
-    document.getElementById("btn-char-gipsy")?.classList.toggle("active", charId === "gipsy");
-    document.getElementById("btn-char-obsidian")?.classList.toggle("active", charId === "obsidian");
+    setCharActive(charId);
 
     // Reset shoulder-aim camera state when switching characters
     this.aimDelayTimer = 0;
@@ -423,7 +432,7 @@ export class GameArenaScreen implements IGameScreen {
     const reticle = document.getElementById("plasma-reticle");
     if (reticle) reticle.style.display = "none";
 
-    if (badge) badge.textContent = `Deploying ${defLabel}...`;
+    setStatusBadge(`Deploying ${defLabel}...`, "loading");
 
     try {
       if (this.heroLight) {
@@ -479,7 +488,7 @@ export class GameArenaScreen implements IGameScreen {
           },
         },
         (pct) => {
-          if (badge) badge.textContent = `Deploying ${defLabel} ${pct}%`;
+          setStatusBadge(`Deploying ${defLabel} ${pct}%`, "loading");
         }
       );
       if ("onMissileHitCheck" in player) {
@@ -494,7 +503,7 @@ export class GameArenaScreen implements IGameScreen {
       await yieldFrame();
 
       // Spawn opposing AI Jaeger bot on a verified open road cell
-      if (badge) badge.textContent = `Deploying ${botLabel}...`;
+      setStatusBadge(`Deploying ${botLabel}...`, "loading");
       const botChar = await this.characterManager.spawnNpc(botId, {
         onFootstep: (footPos) => {
           const p = this.characterManager.player;
@@ -547,35 +556,24 @@ export class GameArenaScreen implements IGameScreen {
       this.camera.beta = DEFAULT_TPS_BETA;
       this.camera.radius = DEFAULT_TPS_RADIUS;
       this.syncCombatHud();
-      if (badge) badge.textContent = "Compiling shaders...";
+      setStatusBadge("Compiling shaders...", "loading");
       await yieldFrame();
       await this.scene.whenReadyAsync();
       const def = this.characterManager.activeDefinition;
 
-      const title = document.getElementById("jaeger-title");
-      if (title) title.innerHTML = `<span>${def.badgeIcon}</span> ${def.displayName} // ${def.subtitle}`;
+      setJaegerHeader(def);
       const btnPunch = document.getElementById("btn-punch");
       if (btnPunch) btnPunch.textContent = def.controls.attackLabel;
 
-      if (badge) {
-        badge.textContent = "COMBAT READY";
-        badge.style.background = "rgba(14, 165, 233, 0.2)";
-        badge.style.color = "#38bdf8";
-      }
-      if (stats) {
-        stats.innerHTML = `
+      setStatusBadge("COMBAT READY", "arena");
+      setModelStats(`
           Mode: <b style="color: #38bdf8;">Battle Arena</b> | Zone: <b>Hong Kong Harbor</b><br/>
           Player: <b>${def.displayName}</b> vs Bot: <b style="color: #f97316;">${botLabel}</b><br/>
           Status: <b>${def.arenaStatus}</b>
-        `;
-      }
+        `);
     } catch (err: any) {
       console.error("[GameArena] Model load error:", err);
-      if (badge) {
-        badge.textContent = "DEPLOY ERROR";
-        badge.style.background = "rgba(239, 68, 68, 0.2)";
-        badge.style.color = "#f87171";
-      }
+      setStatusBadge("DEPLOY ERROR", "error");
     }
   }
 
@@ -586,8 +584,6 @@ export class GameArenaScreen implements IGameScreen {
     const btnWalk = document.getElementById("btn-walk");
     const btnTurn = document.getElementById("btn-turn");
     const btnPunch = document.getElementById("btn-punch");
-    const btnInspector = document.getElementById("btn-inspector");
-    if (btnInspector) btnInspector.style.display = "none";
 
     const setMode = (mode: "idle" | "walk" | "turn") => {
       const player = this.characterManager.player;
@@ -877,16 +873,10 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   public dispose(): void {
-    if (this.playerHpHud) this.playerHpHud.style.display = "none";
-    if (this.playerWeaponStatus) this.playerWeaponStatus.style.display = "none";
-    if (this.enemyHpHud) this.enemyHpHud.style.display = "none";
-    if (this.matchModal) this.matchModal.style.display = "none";
     if (this.resizeObserver) {
       this.engine.onResizeObservable.remove(this.resizeObserver);
       this.resizeObserver = null;
     }
-    const reticle = this.reticleEl ?? document.getElementById("plasma-reticle");
-    if (reticle) reticle.style.display = "none";
     for (const id of [
       "btn-char-gipsy",
       "btn-char-obsidian",
@@ -900,6 +890,7 @@ export class GameArenaScreen implements IGameScreen {
       const el = document.getElementById(id);
       if (el) el.onclick = null;
     }
+    unmountScreenSlots();
     if (this.enemyBot) {
       this.enemyBot.bot.dispose?.();
       this.enemyBot = null;
