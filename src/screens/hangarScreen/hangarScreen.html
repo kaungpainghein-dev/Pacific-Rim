@@ -1,0 +1,60 @@
+<div id="hangar-hud">
+  <div class="hangar-top-left">
+    <button id="btn-hangar-dev" type="button">← DEV SANDBOX</button>
+    <span id="hangar-status">SHATTERDOME // BAY 03</span>
+  </div>
+
+  <button id="btn-hangar-prev" class="hangar-arrow hangar-arrow-left" type="button" aria-label="Previous Jaeger">‹</button>
+  <button id="btn-hangar-next" class="hangar-arrow hangar-arrow-right" type="button" aria-label="Next Jaeger">›</button>
+
+  <div class="hangar-bottom-bar">
+    <div id="hangar-jaeger-meta">
+      <div id="hangar-jaeger-name">GIPSY DANGER</div>
+      <div id="hangar-jaeger-sub">MARK-3 // NUCLEAR VORTEX TURBINE</div>
+    </div>
+    <button id="btn-hangar-deploy" type="button">TACTICAL DROP MAP</button>
+  </div>
+
+  <div id="hangar-map-backdrop" hidden>
+    <div id="hangar-map-modal" role="dialog" aria-modal="true" aria-label="Pacific Rim Tactical Map">
+      <div class="hangar-map-inner">
+        <div class="hangar-map-header">
+          <div>
+            <div class="hangar-map-kicker">PPDC // SHATTERDOME TACTICAL COMMAND</div>
+            <h2 class="hangar-map-title">PACIFIC RIM BREACH SECTORS</h2>
+          </div>
+          <button id="btn-map-close" type="button" aria-label="Close Tactical Map">✕</button>
+        </div>
+
+        <div class="hangar-map-body">
+          <div class="hangar-sector-canvas">
+            <svg class="hangar-map-svg" viewBox="0 0 600 360" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+              <defs>
+                <pattern id="pacGrid" width="40" height="40" patternUnits="userSpaceOnUse">
+                  <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(56, 189, 248, 0.14)" stroke-width="1" />
+                </pattern>
+              </defs>
+              <rect width="600" height="360" fill="url(#pacGrid)" />
+              <path d="M40,40 L190,40 L215,95 L180,155 L210,205 L165,245 L100,240 L50,180 Z" fill="rgba(56, 189, 248, 0.08)" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.5" />
+              <path d="M270,55 L345,45 L370,85 L335,125 L295,115 Z" fill="rgba(56, 189, 248, 0.08)" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.5" />
+              <path d="M210,210 L255,205 L270,255 L235,280 L198,255 Z" fill="rgba(56, 189, 248, 0.08)" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.5" />
+              <path d="M360,260 L485,250 L515,305 L465,340 L375,335 L345,295 Z" fill="rgba(56, 189, 248, 0.08)" stroke="rgba(56, 189, 248, 0.35)" stroke-width="1.5" />
+              <circle cx="305" cy="195" r="95" fill="none" stroke="rgba(239, 68, 68, 0.25)" stroke-dasharray="5 6" />
+            </svg>
+            <div id="sector-pins-layer"></div>
+          </div>
+
+          <div id="map-briefing-card">
+            <div class="briefing-badge" id="briefing-threat">CATEGORY III BREACH</div>
+            <h3 id="briefing-city">HONG KONG HARBOR</h3>
+            <div class="briefing-row"><span>SIGNATURE</span><b id="briefing-kaiju">KNIFEHEAD // CLASS-3</b></div>
+            <div class="briefing-row"><span>DROP ZONE</span><b id="briefing-zone">VICTORIA HARBOR SEAWALL</b></div>
+            <div class="briefing-row"><span>PILOT UNIT</span><b id="briefing-jaeger">GIPSY DANGER</b></div>
+            <p id="briefing-note">Breach alert active. Coastal perimeter defense requested immediately.</p>
+            <button id="btn-map-deploy" type="button">DEPLOY JAEGER</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

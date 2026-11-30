@@ -21,6 +21,9 @@ export function mountSharedUi(): void {
     if (!document.getElementById("mobile-controls")) {
       viewport.insertAdjacentHTML("beforeend", mobileControlsHtml);
     }
+    if (!document.getElementById("screen-fade")) {
+      viewport.insertAdjacentHTML("beforeend", '<div id="screen-fade"></div>');
+    }
   }
 }
 

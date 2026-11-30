@@ -3,7 +3,7 @@ import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 /**
  * Split-Level Hong Kong Harbor Arena Layout Constants
  */
-export const SEABED_Y = 0.0;             // Jaeger boot resting plane
+export const SEABED_Y = -5.0;            // Jaeger boot resting plane (18m ocean depth below WATER_SURFACE_Y)
 export const WATER_SURFACE_Y = 13.0;     // Coastal harbor water surface
 export const SEAWALL_DECK_Y = 14.0;      // Elevated city dockyard and road plane
 export const SEAWALL_Z = -45.0;          // Crest where harbor ramp meets city deck (Z <= -45 city)

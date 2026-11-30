@@ -1,7 +1,15 @@
 import type { Scene } from "@babylonjs/core/scene";
 import type { Engine } from "@babylonjs/core/Engines/engine";
 
-export type ScreenId = "dev" | "game";
+import type { CharacterId } from "../characters/characterManager";
+
+export type ScreenId = "hangar" | "dev" | "game";
+
+export interface IGameLaunchOptions {
+  charId?: CharacterId;
+  sectorId?: string;
+  deployIntro?: boolean;
+}
 
 /**
  * Common lifecycle interface for game screens/modes (Dev Sandbox vs Game Arena)

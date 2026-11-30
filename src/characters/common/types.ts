@@ -3,7 +3,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Skeleton } from "@babylonjs/core/Bones/skeleton";
 import type { Vector3 } from "@babylonjs/core/Maths/math";
 
-export type CharacterMode = "idle" | "walk" | "run" | "punch" | "guard" | "turn" | "dodge";
+export type CharacterMode = "idle" | "walk" | "run" | "punch" | "guard" | "turn" | "dodge" | "fall";
 
 export interface ICharacterGroundElevation {
   y: number;
@@ -41,6 +41,7 @@ export interface ICharacterAnimator {
   triggerDodge?(dir: -1 | 1): void;
   setTurnDirection?(dir: number): void;
   setStrafeDirection?(dir: -1 | 0 | 1): void;
+  setFallState?(phase: "hover" | "air" | "land", progress: number, airVelocity?: number): void;
   togglePlasmaMode?(): boolean;
 }
 

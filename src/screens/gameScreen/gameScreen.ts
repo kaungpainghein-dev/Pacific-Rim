@@ -27,6 +27,7 @@ import {
   setStatusBadge,
   setModelStats,
 } from "../../ui/sharedUi";
+import { AerialDropSequence } from "./aerialDrop";
 import "./gameScreen.css";
 import gameSidebarHtml from "./gameSidebar.html?raw";
 import gameHudHtml from "./gameHud.html?raw";
@@ -50,6 +51,10 @@ export class GameArenaScreen implements IGameScreen {
   private engine: Engine;
   private canvas: HTMLCanvasElement;
   private readonly onExit?: () => void;
+  private readonly initialChar?: CharacterId;
+  private deployIntro: boolean;
+  private aerialDrop: AerialDropSequence | null = null;
+  private completedDrop: AerialDropSequence | null = null;
   private camera!: ArcRotateCamera;
   private readonly characterManager: CharacterManager;
   private enemyBot: JaegerBotController | null = null;
@@ -101,15 +106,26 @@ export class GameArenaScreen implements IGameScreen {
   private matchModal: HTMLElement | null = null;
   private matchTitle: HTMLElement | null = null;
   private matchSub: HTMLElement | null = null;
+  private pauseModal: HTMLElement | null = null;
+  private isPaused: boolean = false;
+  private pauseKeyHandler: ((ev: KeyboardEvent) => void) | null = null;
   private lastPlayerHp: number = -1;
   private lastBotHp: number = -1;
   private lastMatchResult: MatchResult | "" = "";
   private lastWeaponLabel: string = "";
 
-  constructor(engine: Engine, canvas: HTMLCanvasElement, onExit?: () => void) {
+  constructor(
+    engine: Engine,
+    canvas: HTMLCanvasElement,
+    onExit?: () => void,
+    initialChar?: CharacterId,
+    deployIntro: boolean = false
+  ) {
     this.engine = engine;
     this.canvas = canvas;
     this.onExit = onExit;
+    this.initialChar = initialChar;
+    this.deployIntro = deployIntro;
     this.updateFps = createFpsDetector(this.engine);
     this.scene = new Scene(this.engine);
     this.scene.skipPointerMovePicking = true;
@@ -143,19 +159,54 @@ export class GameArenaScreen implements IGameScreen {
     });
 
     const charParam = new URLSearchParams(window.location.search).get("char");
-    const initialChar: CharacterId = charParam === "obsidian" ? "obsidian" : "gipsy";
+    const initialChar: CharacterId = this.initialChar ?? (charParam === "obsidian" ? "obsidian" : "gipsy");
     await this.loadPlayer(initialChar);
     this.initInputs();
   }
 
   public update(deltaTime: number): void {
     this.updateFps(deltaTime);
+    if (this.isPaused) return;
     this.stormSky?.update(deltaTime);
     if (this.world) {
       this.world.update(deltaTime);
     }
 
     const player = this.characterManager.player;
+    if (player && this.aerialDrop) {
+      const stillDropping = this.aerialDrop.update(deltaTime, player, this.camera);
+      this.characterManager.update(deltaTime);
+      this.enemyBot?.bot.update(deltaTime);
+      if (this.cameraTrauma > 0.005) {
+        const shake = this.cameraTrauma * this.cameraTrauma;
+        this.camera.target.addInPlaceFromFloats(
+          (Math.random() - 0.5) * shake * 1.8,
+          (Math.random() - 0.5) * shake * 2.2,
+          (Math.random() - 0.5) * shake * 1.8
+        );
+        this.cameraTrauma = Math.max(0, this.cameraTrauma - deltaTime * 3.5);
+      }
+      if (!stillDropping) {
+        this.preferredRadius = DEFAULT_TPS_RADIUS;
+        this.cameraTrauma = 0;
+        this.cameraOccluded = false;
+        this.springBlocked = false;
+        this.cameraTransitionTimer = 0;
+        this.camera.alpha = Math.PI / 2;
+        this.camera.beta = DEFAULT_TPS_BETA;
+        this.camera.radius = DEFAULT_TPS_RADIUS;
+        this.baseCameraTarget.set(player.position.x - BACK_OFFSET_RIGHT, player.position.y + BACK_PIVOT_UP, player.position.z);
+        this.camera.target.copyFrom(this.baseCameraTarget);
+        // Keep aerialDrop lights/meshes disabled until screen dispose so frozen city materials never rebind
+        this.completedDrop = this.aerialDrop;
+        this.aerialDrop = null;
+        document.body.classList.remove("cinematic-intro");
+        this.camera.attachControl(this.canvas, true);
+        this.syncCombatHud();
+      }
+      return;
+    }
+
     if (player) {
       const camRight = this.getCameraRight();
       const camForward = this.tmpCamForward.set(-camRight.z, 0, camRight.x);
@@ -503,8 +554,25 @@ export class GameArenaScreen implements IGameScreen {
           outHit
         ) => this.resolveMissileImpact("player", this.enemyBot?.bot, prev, curr, outHit);
       }
-      player.position.set(0, 0, 12);
-      player.rotation.y = 0;
+      if (this.aerialDrop) {
+        this.aerialDrop.dispose();
+        this.aerialDrop = null;
+      }
+      if (this.deployIntro) {
+        this.deployIntro = false;
+        this.aerialDrop = await AerialDropSequence.createAsync(this.scene, () => {
+          this.cameraTrauma = 2.0;
+        });
+        this.aerialDrop.initPlayerPose(player);
+        document.body.classList.add("cinematic-intro");
+        for (const m of player.meshes) {
+          const mat = m.material as { maxSimultaneousLights?: number } | null;
+          if (mat && "maxSimultaneousLights" in mat) mat.maxSimultaneousLights = 6;
+        }
+      } else {
+        player.position.set(0, 0, 12);
+        player.rotation.y = 0;
+      }
       await yieldFrame();
 
       // Spawn opposing AI Jaeger bot on a verified open road cell
@@ -554,13 +622,22 @@ export class GameArenaScreen implements IGameScreen {
         this.heroLight.setEnabled(true);
       }
 
-      this.preferredRadius = DEFAULT_TPS_RADIUS;
-      this.baseCameraTarget.set(player.position.x + BACK_OFFSET_RIGHT, player.position.y + BACK_PIVOT_UP, player.position.z);
-      this.camera.setTarget(this.baseCameraTarget.clone());
-      this.camera.alpha = Math.PI / 2;
-      this.camera.beta = DEFAULT_TPS_BETA;
-      this.camera.radius = DEFAULT_TPS_RADIUS;
-      this.syncCombatHud();
+      if (this.aerialDrop) {
+        this.camera.detachControl();
+        this.baseCameraTarget.set(0, player.position.y + 65, player.position.z);
+        this.camera.target.copyFrom(this.baseCameraTarget);
+        this.camera.alpha = -Math.PI / 2;
+        this.camera.beta = Math.PI / 2;
+        this.camera.radius = 160;
+      } else {
+        this.preferredRadius = DEFAULT_TPS_RADIUS;
+        this.baseCameraTarget.set(player.position.x + BACK_OFFSET_RIGHT, player.position.y + BACK_PIVOT_UP, player.position.z);
+        this.camera.setTarget(this.baseCameraTarget.clone());
+        this.camera.alpha = Math.PI / 2;
+        this.camera.beta = DEFAULT_TPS_BETA;
+        this.camera.radius = DEFAULT_TPS_RADIUS;
+        this.syncCombatHud();
+      }
       setStatusBadge("Compiling shaders...", "loading");
       await yieldFrame();
       await this.scene.whenReadyAsync();
@@ -614,12 +691,28 @@ export class GameArenaScreen implements IGameScreen {
     if (btnNextFight) btnNextFight.onclick = () => void this.resetFight();
     if (btnExitArena) btnExitArena.onclick = () => this.onExit?.();
 
+    const btnPause = document.getElementById("btn-pause-arena");
+    const btnPauseContinue = document.getElementById("btn-pause-continue");
+    const btnPauseHangar = document.getElementById("btn-pause-hangar");
+    if (btnPause) btnPause.onclick = () => this.setPaused(!this.isPaused);
+    if (btnPauseContinue) btnPauseContinue.onclick = () => this.setPaused(false);
+    if (btnPauseHangar) btnPauseHangar.onclick = () => {
+      this.setPaused(false);
+      this.onExit?.();
+    };
+    this.pauseKeyHandler = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape" && !this.aerialDrop && this.combat?.matchResult === "playing") {
+        this.setPaused(!this.isPaused);
+      }
+    };
+    window.addEventListener("keydown", this.pauseKeyHandler);
+
     this.characterManager.attachInput({
       getCameraRight: () => this.getCameraRight(),
-      canAct: () => this.combat?.matchResult === "playing",
+      canAct: () => !this.isPaused && !this.aerialDrop && this.combat?.matchResult === "playing",
       onStateChange: () => this.syncWeaponStatusHud(),
       onExtraKeyDown: (ev) => {
-        if (this.combat?.matchResult !== "playing") return;
+        if (this.isPaused || this.aerialDrop || this.combat?.matchResult !== "playing") return;
         if (ev.key === "1") setMode("idle");
         if (ev.key === "2") setMode("walk");
         if (ev.key === "3") setMode("turn");
@@ -647,6 +740,17 @@ export class GameArenaScreen implements IGameScreen {
     this.matchModal = document.getElementById("match-result-modal");
     this.matchTitle = document.getElementById("match-result-title");
     this.matchSub = document.getElementById("match-result-sub");
+    this.pauseModal = document.getElementById("pause-modal");
+  }
+
+  private setPaused(paused: boolean): void {
+    if (this.combat?.matchResult !== "playing" && paused) return;
+    this.isPaused = paused;
+    if (this.pauseModal) {
+      this.pauseModal.style.display = paused ? "block" : "none";
+    }
+    const btnPause = document.getElementById("btn-pause-arena");
+    btnPause?.classList.toggle("active", paused);
   }
 
   private resolveMissileImpact(
@@ -877,9 +981,14 @@ export class GameArenaScreen implements IGameScreen {
   }
 
   public dispose(): void {
+    document.body.classList.remove("cinematic-intro");
     if (this.resizeObserver) {
       this.engine.onResizeObservable.remove(this.resizeObserver);
       this.resizeObserver = null;
+    }
+    if (this.pauseKeyHandler) {
+      window.removeEventListener("keydown", this.pauseKeyHandler);
+      this.pauseKeyHandler = null;
     }
     for (const id of [
       "btn-char-gipsy",
@@ -890,11 +999,18 @@ export class GameArenaScreen implements IGameScreen {
       "btn-punch",
       "btn-next-fight",
       "btn-exit-arena",
+      "btn-pause-arena",
+      "btn-pause-continue",
+      "btn-pause-hangar",
     ]) {
       const el = document.getElementById(id);
       if (el) el.onclick = null;
     }
     unmountScreenSlots();
+    this.aerialDrop?.dispose();
+    this.aerialDrop = null;
+    this.completedDrop?.dispose();
+    this.completedDrop = null;
     if (this.enemyBot) {
       this.enemyBot.bot.dispose?.();
       this.enemyBot = null;

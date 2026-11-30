@@ -9,6 +9,7 @@ import { evaluatePunch } from "./animations/punch";
 import { evaluateGuard } from "./animations/guard";
 import { DODGE_DURATION, evaluateDodge, getDodgeLateralSpeed } from "./animations/dodge";
 import { evaluateTurn, TURN_CADENCE, TURN_LEAD_IN } from "./animations/turn";
+import { evaluateFall, type FallPhase } from "./animations/fall";
 import {
   evaluatePlasmaShot,
   evaluatePlasmaTransform,
@@ -71,6 +72,15 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
   public plasmaAimYaw: number = 0;
   public walkDirection: 1 | -1 = 1;
   private _strafeDirection: -1 | 0 | 1 = 0;
+  private fallPhase: FallPhase = "hover";
+  private fallProgress = 0;
+  private fallAirVel = 0;
+
+  public setFallState(phase: FallPhase, progress: number, airVelocity: number = 0): void {
+    this.fallPhase = phase;
+    this.fallProgress = progress;
+    this.fallAirVel = airVelocity;
+  }
 
   public setStrafeDirection(dir: -1 | 0 | 1): void {
     if (this._strafeDirection !== dir) {
@@ -378,6 +388,9 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
             }
           }
           this.prevTurnSin = currTurnSin;
+          break;
+        case "fall":
+          evaluateFall(this.rig, this.time, this.fallPhase, this.fallProgress, this.fallAirVel);
           break;
         case "idle":
         default:

@@ -1,6 +1,6 @@
 import type { ObsidianFuryRig } from "../rig";
 
-export const SIDEWALK_CYCLE_HZ = 0.72; // ~1.39s per full Lead-step + Pelvis/Follow-land cycle
+export const SIDEWALK_CYCLE_HZ = 1.05; // ~0.95s per full Lead-step + Pelvis/Follow-land cycle
 
 function smoothstep(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -8,16 +8,15 @@ function smoothstep(t: number): number {
 }
 
 /**
- * Syncs lateral root translation to the 2-phase sidestep:
- *  - Phase 1 (0.0 -> 0.5): 0 while follow leg holds weight and lead leg steps out & lands.
- *  - Phase 2 (0.5 -> 1.0): Pulses pelvis across over planted lead leg while follow leg recovers.
+ * Syncs lateral root translation to the 2-phase sidestep while keeping a 0.45 baseline
+ * during lead-step lift so strafing never stalls.
  */
 export function getSideWalkRootFactor(elapsedTime: number): number {
   const u = ((elapsedTime * SIDEWALK_CYCLE_HZ) % 1 + 1) % 1;
-  if (u < 0.5) return 0;
+  if (u < 0.5) return 0.45;
   const p2 = (u - 0.5) / 0.5;
   const s = Math.sin(p2 * Math.PI);
-  return 2.4 * s * s;
+  return 0.45 + 1.35 * s * s;
 }
 
 /**

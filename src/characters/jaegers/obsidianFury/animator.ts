@@ -9,6 +9,7 @@ import { evaluateGuard } from "./animations/guard";
 import { DODGE_DURATION, evaluateDodge, getDodgeLateralSpeed } from "./animations/dodge";
 import { evaluateSwordCombo, SWORD_COMBO_DURATION } from "./animations/swordCombo";
 import { evaluateShoulderMissile, SHOULDER_MISSILE_DURATION } from "./animations/shoulderMissile";
+import { evaluateFall, type FallPhase } from "./animations/fall";
 
 const MISSILE_TRANSFORM_DURATION = 0.55;
 
@@ -34,6 +35,15 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
   public onMissileFire?: () => void;
 
   private _strafeDirection: -1 | 0 | 1 = 0;
+  private fallPhase: FallPhase = "hover";
+  private fallProgress = 0;
+  private fallAirVel = 0;
+
+  public setFallState(phase: FallPhase, progress: number, airVelocity: number = 0): void {
+    this.fallPhase = phase;
+    this.fallProgress = progress;
+    this.fallAirVel = airVelocity;
+  }
   private lastFootStepPhase: number = 0;
   private walkTime: number = 0;
   private walkRampTime: number = 0;
@@ -378,6 +388,9 @@ export class ObsidianFuryAnimator implements ICharacterAnimator {
           this.prevTurnSin = currTurnSin;
           break;
         }
+        case "fall":
+          evaluateFall(this.rig, this.time, this.fallPhase, this.fallProgress, this.fallAirVel);
+          break;
         case "idle":
         default:
           evaluateIdle(this.rig, this.time);

@@ -1,0 +1,46 @@
+[
+  {
+    "id": "hong-kong",
+    "label": "HONG KONG",
+    "city": "HONG KONG HARBOR",
+    "threat": "CATEGORY III BREACH",
+    "kaiju": "LEATHERBACK // CLASS-3",
+    "zone": "VICTORIA HARBOR SEAWALL",
+    "note": "Breach alert active. Coastal perimeter defense requested immediately.",
+    "xPct": 29,
+    "yPct": 53
+  },
+  {
+    "id": "tokyo",
+    "label": "TOKYO",
+    "city": "TOKYO BAY",
+    "threat": "CATEGORY IV BREACH",
+    "kaiju": "ONIBABA // CLASS-4",
+    "zone": "ODAIBA SEA WALL",
+    "note": "Heavy seismic signature detected along the inner bay barrier.",
+    "xPct": 55,
+    "yPct": 26
+  },
+  {
+    "id": "manila",
+    "label": "MANILA",
+    "city": "MANILA TRENCH",
+    "threat": "CATEGORY II BREACH",
+    "kaiju": "KARLOFF // CLASS-2",
+    "zone": "MANILA BAY PORT",
+    "note": "Fast-moving coastal contact approaching commercial shipping lanes.",
+    "xPct": 39,
+    "yPct": 67
+  },
+  {
+    "id": "sydney",
+    "label": "SYDNEY",
+    "city": "SYDNEY HARBOR",
+    "threat": "CATEGORY IV BREACH",
+    "kaiju": "MUTAVORE // CLASS-4",
+    "zone": "ANTI-KAIJU WALL SECTOR 4",
+    "note": "Perimeter breach imminent. Immediate Jaeger drop authorized.",
+    "xPct": 78,
+    "yPct": 82
+  }
+]

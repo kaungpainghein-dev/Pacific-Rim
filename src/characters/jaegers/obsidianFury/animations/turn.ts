@@ -1,24 +1,24 @@
 import type { ObsidianFuryRig } from "../rig";
 
-export const TURN_LEAD_IN = 0.16;
-export const TURN_CADENCE = 2.6;
+export const TURN_LEAD_IN = 0.08;
+export const TURN_CADENCE = 3.1;
 
 /**
- * Returns [0..1] root yaw multiplier synced to foot plant (matches Gipsy Danger).
+ * Returns [0.20..1] root yaw multiplier synced to foot plant (matches Gipsy Danger).
  */
 export function getTurnRootFactor(elapsedTime: number): number {
   const legTime = Math.max(0, elapsedTime - TURN_LEAD_IN);
   const phase = legTime * TURN_CADENCE;
 
-  const plantGateStart = Math.PI * 0.65;
-  const plantGateEnd = Math.PI * 0.95;
-  if (phase <= plantGateStart) return 0;
+  const plantGateStart = Math.PI * 0.25;
+  const plantGateEnd = Math.PI * 0.55;
+  if (phase <= plantGateStart) return 0.20;
 
   const gateT = Math.min(1.0, (phase - plantGateStart) / (plantGateEnd - plantGateStart));
   const gate = gateT * gateT * (3 - 2 * gateT);
 
   const cosP = Math.cos(phase);
-  return gate * (0.25 + 0.75 * cosP * cosP);
+  return 0.20 + 0.80 * gate * (0.25 + 0.75 * cosP * cosP);
 }
 
 /**

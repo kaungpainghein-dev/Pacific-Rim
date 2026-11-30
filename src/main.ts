@@ -1,9 +1,10 @@
 import { Engine } from "@babylonjs/core/Engines/engine";
 import "@babylonjs/loaders/glTF";
 
-import type { IGameScreen, ScreenId } from "./screens/types";
+import type { IGameLaunchOptions, IGameScreen, ScreenId } from "./screens/types";
 import { DevSandboxScreen } from "./screens/devScreen/devScreen";
 import { GameArenaScreen } from "./screens/gameScreen/gameScreen";
+import { HangarScreen } from "./screens/hangarScreen/hangarScreen";
 import { mountSharedUi } from "./ui/sharedUi";
 
 class PacificRimApp {
@@ -25,17 +26,21 @@ class PacificRimApp {
     this.initUI();
     this.initHotkeys();
 
-    // Default screen from URL query param ?mode=game or ?mode=dev (defaults to dev)
+    // Default screen from URL query param ?mode=dev, ?mode=game, or ?mode=hangar (defaults to hangar)
     const urlParams = new URLSearchParams(window.location.search);
-    const initialMode: ScreenId = urlParams.get("mode") === "game" ? "game" : "dev";
+    const modeParam = urlParams.get("mode");
+    const initialMode: ScreenId =
+      modeParam === "game" ? "game" : modeParam === "dev" ? "dev" : "hangar";
     this.switchScreen(initialMode);
 
     this.engine.runRenderLoop(() => {
-      if (this.currentScreen) {
-        // Cap deltaTime so first-time shader compilation or tab switches never skip animations
-        const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000.0);
-        this.currentScreen.update(dt);
-        this.currentScreen.scene.render();
+      const screen = this.currentScreen;
+      if (!screen || screen.scene.isDisposed) return;
+      // Cap deltaTime so first-time shader compilation or tab switches never skip animations
+      const dt = Math.min(0.05, this.engine.getDeltaTime() / 1000.0);
+      screen.update(dt);
+      if (!screen.scene.isDisposed && screen.scene.activeCamera) {
+        screen.scene.render();
       }
     });
 
@@ -47,35 +52,59 @@ class PacificRimApp {
     });
   }
 
-  public async switchScreen(screenId: ScreenId): Promise<void> {
+  public async switchScreen(screenId: ScreenId, options?: IGameLaunchOptions): Promise<void> {
     if (this.isSwitching) return;
-    if (this.currentScreen?.id === screenId) return;
+    if (this.currentScreen?.id === screenId && !options) return;
 
     this.isSwitching = true;
 
-    // 1. Dispose previous active screen and free WebGL resources
-    if (this.currentScreen) {
-      this.currentScreen.dispose();
-      this.currentScreen = null;
-    }
+    try {
+      // 1. Dispose previous active screen and free WebGL resources
+      if (this.currentScreen) {
+        this.currentScreen.dispose();
+        this.currentScreen = null;
+      }
 
-    // 2. Instantiate and initialize target screen
-    let nextScreen: IGameScreen;
-    if (screenId === "game") {
-      nextScreen = new GameArenaScreen(this.engine, this.canvas, () => void this.switchScreen("dev"));
-    } else {
-      nextScreen = new DevSandboxScreen(this.engine, this.canvas);
-    }
+      // 2. Instantiate and initialize target screen
+      let nextScreen: IGameScreen;
+      if (screenId === "hangar") {
+        nextScreen = new HangarScreen(
+          this.engine,
+          this.canvas,
+          (charId, sectorId) => void this.switchScreen("game", { charId, sectorId, deployIntro: true }),
+          () => void this.switchScreen("dev")
+        );
+      } else if (screenId === "game") {
+        nextScreen = new GameArenaScreen(
+          this.engine,
+          this.canvas,
+          () => void this.switchScreen("hangar"),
+          options?.charId,
+          options?.deployIntro
+        );
+      } else {
+        nextScreen = new DevSandboxScreen(this.engine, this.canvas);
+      }
 
-    await nextScreen.init();
-    this.currentScreen = nextScreen;
-    this.updateUI(screenId);
-    this.isSwitching = false;
+      await nextScreen.init();
+      this.currentScreen = nextScreen;
+      this.updateUI(screenId);
+    } finally {
+      this.isSwitching = false;
+      // Fade back in once the newly initialized screen is active
+      const fadeEl = document.getElementById("screen-fade");
+      if (fadeEl && fadeEl.style.opacity !== "0") {
+        requestAnimationFrame(() => {
+          fadeEl.style.transition = "opacity 0.45s ease";
+          fadeEl.style.opacity = "0";
+        });
+      }
+    }
   }
 
   private initUI(): void {
+    const btnHangar = document.getElementById("btn-screen-hangar");
     const btnDev = document.getElementById("btn-screen-dev");
-    const btnGame = document.getElementById("btn-screen-game");
     const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
     const btnFullscreen = document.getElementById("btn-fullscreen");
     const uiOverlay = document.getElementById("ui-overlay");
@@ -93,8 +122,8 @@ class PacificRimApp {
       btnToggleSidebar.textContent = isVisible ? "Hide Panel" : "Show Panel";
     };
 
+    btnHangar?.addEventListener("click", () => this.switchScreen("hangar"));
     btnDev?.addEventListener("click", () => this.switchScreen("dev"));
-    btnGame?.addEventListener("click", () => this.switchScreen("game"));
     btnToggleSidebar?.addEventListener("click", () => {
       if (!uiOverlay) return;
       if (isMobileLayout()) {
@@ -153,13 +182,16 @@ class PacificRimApp {
   }
 
   private updateUI(activeId: ScreenId): void {
+    const btnHangar = document.getElementById("btn-screen-hangar");
     const btnDev = document.getElementById("btn-screen-dev");
-    const btnGame = document.getElementById("btn-screen-game");
     const uiOverlay = document.getElementById("ui-overlay");
     const btnToggleSidebar = document.getElementById("btn-toggle-sidebar");
 
+    document.body.classList.toggle("hangar-mode", activeId === "hangar");
+    document.body.classList.toggle("game-mode", activeId === "game");
+    btnHangar?.classList.toggle("active", activeId === "hangar");
     btnDev?.classList.toggle("active", activeId === "dev");
-    btnGame?.classList.toggle("active", activeId === "game");
+    this.engine.resize();
     if (uiOverlay?.classList.contains("mobile-open")) {
       uiOverlay.classList.remove("mobile-open");
       if (btnToggleSidebar && document.body.classList.contains("mobile-layout")) {
@@ -172,7 +204,7 @@ class PacificRimApp {
     window.addEventListener("keydown", (ev) => {
       if (ev.key === "F1") {
         ev.preventDefault();
-        const nextId: ScreenId = this.currentScreen?.id === "dev" ? "game" : "dev";
+        const nextId: ScreenId = this.currentScreen?.id === "dev" ? "hangar" : "dev";
         this.switchScreen(nextId);
       }
     });

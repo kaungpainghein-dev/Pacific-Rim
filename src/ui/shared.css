@@ -57,6 +57,23 @@ body {
 #ui-overlay.collapsed {
   display: none;
 }
+body.hangar-mode #ui-overlay,
+body.hangar-mode #btn-toggle-sidebar,
+body.hangar-mode #mobile-controls,
+body.game-mode #ui-overlay,
+body.game-mode #btn-toggle-sidebar,
+body.cinematic-intro #mobile-controls {
+  display: none !important;
+}
+#btn-pause-arena {
+  display: none;
+}
+body.game-mode #btn-pause-arena {
+  display: inline-block;
+}
+body.cinematic-intro #btn-pause-arena {
+  display: none !important;
+}
 #ui-overlay h2 {
   margin: 0 0 6px 0;
   font-size: 15px;
@@ -144,7 +161,7 @@ button.active {
   align-items: center;
   gap: 6px;
 }
-#btn-toggle-sidebar, #btn-fullscreen {
+#btn-toggle-sidebar, #btn-pause-arena, #btn-fullscreen {
   padding: 5px 10px;
   font-size: 11px;
   background: #0a101c;
@@ -163,6 +180,15 @@ button.active {
   background: #0a101c;
   border: 1px solid rgba(56, 189, 248, 0.25);
   contain: layout paint style;
+}
+#screen-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 42;
+  background: #000000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
 }
 #mobile-controls {
   display: none;

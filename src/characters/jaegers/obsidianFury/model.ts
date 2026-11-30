@@ -385,8 +385,9 @@ export class ObsidianFury implements ICharacter {
       }
 
       const moveScale = this.animator.getSideWalkMoveFactor();
-      const newX = this.rootMesh.position.x + dir.x * 14.5 * moveScale * deltaTime;
-      const newZ = this.rootMesh.position.z + dir.z * 14.5 * moveScale * deltaTime;
+      const baseSpeed = this.animator.isRunMode ? 26.5 : 18.5;
+      const newX = this.rootMesh.position.x + dir.x * baseSpeed * moveScale * deltaTime;
+      const newZ = this.rootMesh.position.z + dir.z * baseSpeed * moveScale * deltaTime;
       const elevation = getElevation(newX, newZ, this.rootMesh.position.y);
       if (!elevation.isBlocked) {
         this.rootMesh.position.x = elevation.resolvedX ?? newX;
@@ -413,7 +414,7 @@ export class ObsidianFury implements ICharacter {
       if (this.animator.mode !== "turn") {
         this.animator.mode = "turn";
       }
-      const rootTurnRate = 1.2 * getTurnRootFactor(this.animator.turnTime);
+      const rootTurnRate = 1.85 * getTurnRootFactor(this.animator.turnTime);
       this.rootMesh.rotation.y += dirSign * Math.min(rootTurnRate * deltaTime, Math.abs(diff));
 
       const elevation = getElevation(this.rootMesh.position.x, this.rootMesh.position.z, this.rootMesh.position.y);
@@ -422,7 +423,7 @@ export class ObsidianFury implements ICharacter {
       return;
     }
 
-    const steerSpeed = isMoving ? 2.5 : 8.0;
+    const steerSpeed = isMoving ? 3.2 : 6.0;
     this.rootMesh.rotation.y += Math.sign(diff) * Math.min(Math.abs(diff), deltaTime * steerSpeed);
     if (this.animator.mode !== moveMode) {
       this.animator.mode = moveMode;
