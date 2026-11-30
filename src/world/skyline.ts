@@ -1,7 +1,8 @@
 import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { Scene } from "@babylonjs/core/scene";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
@@ -14,11 +15,35 @@ import {
   type ICityLayout,
 } from "./cityLayout";
 
+interface IDustPuff {
+  mesh: Mesh;
+  startX: number;
+  startY: number;
+  startZ: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  startScale: number;
+  endScale: number;
+  maxAlpha: number;
+  delay: number;
+}
+
+interface IDebrisChunk {
+  mesh: Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  rz: number;
+}
+
 interface ICollapseEffect {
   active: boolean;
   building: IBuildingData | null;
   proxyMesh: Mesh;
-  dustMesh: Mesh;
+  puffs: IDustPuff[];
+  chunks: IDebrisChunk[];
   elapsed: number;
   duration: number;
   tiltX: number;
@@ -26,20 +51,27 @@ interface ICollapseEffect {
 }
 
 const COLLAPSE_POOL_SIZE = 4;
+const PUFFS_PER_COLLAPSE = 20;
+const CHUNKS_PER_COLLAPSE = 12;
 
 export class SkylineManager {
   private readonly layout: ICityLayout;
   private lowRise: Mesh;
   private midRise: Mesh;
   private highRise: Mesh;
+  private rooftopMesh: Mesh;
   private rubbleMesh: Mesh;
   private material: StandardMaterial;
+  private rooftopMaterial: StandardMaterial;
   private rubbleMaterial: StandardMaterial;
   private dustMaterial: StandardMaterial;
+  private chunkMaterial: StandardMaterial;
+  private dustTexture: DynamicTexture;
   private windowTexture: DynamicTexture;
   private windowEmissiveTexture: DynamicTexture;
 
   private buffers: Record<BuildingArchetype, Float32Array>;
+  private rooftopBuffer: Float32Array;
   private rubbleBuffer: Float32Array;
   private readonly collapsePool: ICollapseEffect[] = [];
   private nextPoolIdx: number = 0;
@@ -65,6 +97,13 @@ export class SkylineManager {
     this.midRise = this.createTowerMesh("tower_midRise", 42, 98, scene);
     this.highRise = this.createTowerMesh("tower_highRise", 44, 148, scene);
 
+    this.rooftopMaterial = new StandardMaterial("skylineRoofUnitMat", scene);
+    this.rooftopMaterial.diffuseColor = new Color3(0.12, 0.14, 0.18);
+    this.rooftopMaterial.specularColor = new Color3(0.18, 0.22, 0.28);
+    this.rooftopMesh = MeshBuilder.CreateBox("tower_rooftopUnit", { width: 16, height: 5.5, depth: 16 }, scene);
+    this.rooftopMesh.material = this.rooftopMaterial;
+    this.rooftopMesh.isPickable = false;
+
     // Pooled crushed-rubble slab revealed once a building collapses
     this.rubbleMaterial = new StandardMaterial("skylineRubbleMat", scene);
     this.rubbleMaterial.diffuseColor = new Color3(0.10, 0.11, 0.13);
@@ -75,32 +114,67 @@ export class SkylineManager {
     this.rubbleMesh.material = this.rubbleMaterial;
     this.rubbleMesh.isPickable = false;
 
+    this.dustTexture = this.createDustPuffTexture(scene);
     this.dustMaterial = new StandardMaterial("collapseDustMat", scene);
-    this.dustMaterial.diffuseColor = new Color3(0.20, 0.22, 0.26);
-    this.dustMaterial.emissiveColor = new Color3(0.06, 0.03, 0.015);
-    this.dustMaterial.alpha = 0.65;
+    this.dustMaterial.diffuseTexture = this.dustTexture;
+    this.dustMaterial.opacityTexture = this.dustTexture;
+    this.dustMaterial.emissiveColor = new Color3(0.06, 0.065, 0.075);
+    this.dustMaterial.specularColor = Color3.Black();
+    this.dustMaterial.backFaceCulling = false;
+    this.dustMaterial.alphaMode = Constants.ALPHA_COMBINE;
+
+    this.chunkMaterial = new StandardMaterial("collapseChunkMat", scene);
+    this.chunkMaterial.diffuseColor = new Color3(0.16, 0.17, 0.20);
+    this.chunkMaterial.specularColor = new Color3(0.10, 0.10, 0.12);
 
     for (let i = 0; i < COLLAPSE_POOL_SIZE; i++) {
       const proxy = this.createTowerMesh(`collapseProxy_${i}`, 1, 1, scene, 4.5);
       proxy.isPickable = false;
       proxy.setEnabled(false);
 
-      const dust = MeshBuilder.CreateTorus(
-        `collapseDust_${i}`,
-        { diameter: 1.0, thickness: 0.18, tessellation: 18 },
-        scene
-      );
-      dust.material = this.dustMaterial;
-      dust.isPickable = false;
-      dust.setEnabled(false);
+      const puffs: IDustPuff[] = [];
+      for (let p = 0; p < PUFFS_PER_COLLAPSE; p++) {
+        const puffMesh = MeshBuilder.CreatePlane(`collapsePuff_${i}_${p}`, { size: 1.0 }, scene);
+        puffMesh.material = this.dustMaterial;
+        puffMesh.billboardMode = Mesh.BILLBOARDMODE_ALL;
+        puffMesh.isPickable = false;
+        puffMesh.setEnabled(false);
+        puffs.push({
+          mesh: puffMesh,
+          startX: 0,
+          startY: 0,
+          startZ: 0,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          startScale: 10,
+          endScale: 34,
+          maxAlpha: 0.85,
+          delay: 0,
+        });
+      }
+
+      const chunks: IDebrisChunk[] = [];
+      for (let c = 0; c < CHUNKS_PER_COLLAPSE; c++) {
+        const chunkMesh = MeshBuilder.CreateBox(
+          `collapseChunk_${i}_${c}`,
+          { width: 3.2, height: 2.2, depth: 3.8 },
+          scene
+        );
+        chunkMesh.material = this.chunkMaterial;
+        chunkMesh.isPickable = false;
+        chunkMesh.setEnabled(false);
+        chunks.push({ mesh: chunkMesh, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0 });
+      }
 
       this.collapsePool.push({
         active: false,
         building: null,
         proxyMesh: proxy,
-        dustMesh: dust,
+        puffs,
+        chunks,
         elapsed: 0,
-        duration: 1.35,
+        duration: 2.4,
         tiltX: 0,
         tiltZ: 0,
       });
@@ -116,14 +190,17 @@ export class SkylineManager {
       mid: new Float32Array(Math.max(1, counts.mid) * 16),
       high: new Float32Array(Math.max(1, counts.high) * 16),
     };
+    this.rooftopBuffer = new Float32Array(Math.max(1, this.layout.buildings.length) * 16);
     this.rubbleBuffer = new Float32Array(Math.max(1, this.layout.buildings.length) * 16);
 
     this.buildInstances();
     this.lowRise.freezeWorldMatrix();
     this.midRise.freezeWorldMatrix();
     this.highRise.freezeWorldMatrix();
+    this.rooftopMesh.freezeWorldMatrix();
     this.rubbleMesh.freezeWorldMatrix();
     this.material.freeze();
+    this.rooftopMaterial.freeze();
     this.rubbleMaterial.freeze();
   }
 
@@ -187,10 +264,15 @@ export class SkylineManager {
       const off = slot * 16;
       for (let f = 0; f < 16; f++) buf[off + f] = this.tmpMat.m[f];
 
+      // Rooftop mechanical unit above each intact tower
+      this.tmpPos.set(b.cx + ((b.id % 3) - 1) * 3.0, SEAWALL_DECK_Y + b.height + 2.75, b.cz);
+      Matrix.ComposeToRef(unitScale, this.qIdentity, this.tmpPos, this.tmpMat);
+      const rOff = b.id * 16;
+      for (let f = 0; f < 16; f++) this.rooftopBuffer[rOff + f] = this.tmpMat.m[f];
+
       // Rubble slab starts hidden (zero scale) until collapse completes
       this.tmpPos.set(b.cx, SEAWALL_DECK_Y + 0.6, b.cz);
       Matrix.ComposeToRef(zeroScale, this.qIdentity, this.tmpPos, this.tmpMat);
-      const rOff = b.id * 16;
       for (let f = 0; f < 16; f++) this.rubbleBuffer[rOff + f] = this.tmpMat.m[f];
     }
 
@@ -206,8 +288,10 @@ export class SkylineManager {
     });
 
     if (this.layout.buildings.length > 0) {
+      this.rooftopMesh.thinInstanceSetBuffer("matrix", this.rooftopBuffer, 16, false);
       this.rubbleMesh.thinInstanceSetBuffer("matrix", this.rubbleBuffer, 16, false);
     } else {
+      this.rooftopMesh.setEnabled(false);
       this.rubbleMesh.setEnabled(false);
     }
   }
@@ -397,6 +481,11 @@ export class SkylineManager {
     this.tmpScale.set(0, 0, 0);
     Matrix.ComposeToRef(this.tmpScale, this.qIdentity, this.tmpPos, this.tmpMat);
     for (let f = 0; f < 16; f++) buf[off + f] = this.tmpMat.m[f];
+    const rOff = b.id * 16;
+    for (let f = 0; f < 16; f++) this.rooftopBuffer[rOff + f] = this.tmpMat.m[f];
+    if (this.layout.buildings.length > 0) {
+      this.rooftopMesh.thinInstanceBufferUpdated("matrix");
+    }
     touchedArchetypes.add(b.archetype);
 
     // Activate pooled collapsing tower + dust ring
@@ -417,9 +506,43 @@ export class SkylineManager {
     fx.proxyMesh.rotation.set(0, 0, 0);
     fx.proxyMesh.setEnabled(true);
 
-    fx.dustMesh.position.set(b.cx, SEAWALL_DECK_Y + 1.2, b.cz);
-    fx.dustMesh.scaling.set(b.width * 0.6, 1.5, b.depth * 0.6);
-    fx.dustMesh.setEnabled(true);
+    // Tight demolition smoke constrained within half the building footprint & height, climbing vertically
+    fx.puffs.forEach((p, idx) => {
+      const angle = (idx / fx.puffs.length) * Math.PI * 2 + (idx % 3) * 0.45;
+      const isBase = idx < 8;
+      const spreadR = isBase ? b.halfW * 0.52 : b.halfW * 0.28;
+      p.startX = b.cx + Math.cos(angle) * spreadR;
+      p.startZ = b.cz + Math.sin(angle) * spreadR;
+      p.startY = SEAWALL_DECK_Y + (isBase ? 4 + (idx % 3) * 3 : 8 + ((idx - 8) / 11) * (b.height * 0.42));
+      const outSpeed = isBase ? 7 + (idx % 3) * 3 : 2 + (idx % 3) * 2;
+      p.vx = Math.cos(angle) * outSpeed;
+      p.vz = Math.sin(angle) * outSpeed;
+      p.vy = isBase ? 12 + (idx % 3) * 4 : 22 + (idx % 4) * 5;
+      p.startScale = isBase ? 11 : 9;
+      p.endScale = isBase ? 22 + (idx % 3) * 3 : 17 + (idx % 3) * 3;
+      p.maxAlpha = isBase ? 0.88 : 0.78;
+      p.delay = isBase ? (idx % 3) * 0.07 : 0.06 + (idx - 8) * 0.055;
+      p.mesh.position.set(p.startX, p.startY, p.startZ);
+      p.mesh.scaling.set(p.startScale, p.startScale, p.startScale);
+      p.mesh.visibility = 0;
+      p.mesh.setEnabled(true);
+    });
+
+    fx.chunks.forEach((c, idx) => {
+      const angle = (idx / fx.chunks.length) * Math.PI * 2 + 0.25;
+      const rOff = b.halfW * 0.55;
+      c.mesh.position.set(b.cx + Math.cos(angle) * rOff, SEAWALL_DECK_Y + 8 + (idx % 4) * 9, b.cz + Math.sin(angle) * rOff);
+      c.mesh.rotation.set(idx * 0.6, idx * 0.9, idx * 0.4);
+      const scale = 0.8 + (idx % 3) * 0.55;
+      c.mesh.scaling.set(scale, scale, scale);
+      const speed = 18 + (idx % 4) * 7;
+      c.vx = Math.cos(angle) * speed;
+      c.vz = Math.sin(angle) * speed;
+      c.vy = 20 + (idx % 5) * 6;
+      c.rx = (idx % 2 === 0 ? 1 : -1) * 4.5;
+      c.rz = (idx % 3 === 0 ? 1 : -1) * 3.8;
+      c.mesh.setEnabled(true);
+    });
   }
 
   private revealRubble(b: IBuildingData): void {
@@ -448,24 +571,82 @@ export class SkylineManager {
       if (!fx.active || !fx.building) continue;
       fx.elapsed += deltaTime;
       const t = Math.min(1, fx.elapsed / fx.duration);
-      const dropEase = t * t;
       const b = fx.building;
 
-      fx.proxyMesh.position.y = SEAWALL_DECK_Y + b.height * 0.5 - dropEase * (b.height + 6.0);
-      fx.proxyMesh.rotation.set(fx.tiltX * t, 0, fx.tiltZ * t);
+      const dropT = Math.min(1, fx.elapsed / 1.35);
+      const dropEase = dropT * dropT;
+      if (dropT < 1) {
+        fx.proxyMesh.position.y = SEAWALL_DECK_Y + b.height * 0.5 - dropEase * (b.height + 6.0);
+        fx.proxyMesh.rotation.set(fx.tiltX * dropT, 0, fx.tiltZ * dropT);
+      } else if (fx.proxyMesh.isEnabled()) {
+        fx.proxyMesh.setEnabled(false);
+        this.revealRubble(b);
+      }
 
-      const dustScale = b.width * (0.6 + t * 1.45);
-      fx.dustMesh.scaling.set(dustScale, 1.5 * (1 - t * 0.5), dustScale);
-      fx.dustMesh.visibility = Math.max(0, 1 - t);
+      for (const p of fx.puffs) {
+        const age = fx.elapsed - p.delay;
+        if (age <= 0) continue;
+        const pDur = Math.max(0.5, fx.duration - p.delay);
+        const pt = Math.min(1, age / pDur);
+        const drag = 1 - pt * 0.45;
+        p.mesh.position.set(
+          p.startX + p.vx * age * drag,
+          p.startY + p.vy * age * (1 - pt * 0.35),
+          p.startZ + p.vz * age * drag
+        );
+        const s = p.startScale + (p.endScale - p.startScale) * Math.sqrt(pt);
+        p.mesh.scaling.set(s, s, s);
+        const fadeIn = Math.min(1, age / 0.14);
+        p.mesh.visibility = p.maxAlpha * fadeIn * (1 - pt * pt);
+      }
+
+      for (const c of fx.chunks) {
+        if (c.mesh.position.y > SEAWALL_DECK_Y + 0.6 || c.vy > 0) {
+          c.vy -= 42 * deltaTime;
+          c.mesh.position.x += c.vx * deltaTime;
+          c.mesh.position.y = Math.max(SEAWALL_DECK_Y + 0.6, c.mesh.position.y + c.vy * deltaTime);
+          c.mesh.position.z += c.vz * deltaTime;
+          c.mesh.rotation.x += c.rx * deltaTime;
+          c.mesh.rotation.z += c.rz * deltaTime;
+        }
+        c.mesh.visibility = t > 0.72 ? Math.max(0, (1 - t) / 0.28) : 1;
+      }
 
       if (t >= 1) {
         fx.active = false;
         fx.proxyMesh.setEnabled(false);
-        fx.dustMesh.setEnabled(false);
-        this.revealRubble(b);
+        for (const p of fx.puffs) p.mesh.setEnabled(false);
+        for (const c of fx.chunks) c.mesh.setEnabled(false);
         fx.building = null;
       }
     }
+  }
+
+  private createDustPuffTexture(scene: Scene): DynamicTexture {
+    const tex = new DynamicTexture("collapseDustPuffTex", 128, scene, false);
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, 128, 128);
+    // Overlapping soft charcoal-concrete lobes create volumetric billowing smoke
+    const lobes = [
+      [64, 64, 52],
+      [44, 56, 34],
+      [84, 58, 34],
+      [58, 42, 32],
+      [68, 82, 32],
+    ];
+    for (const [cx, cy, r] of lobes) {
+      const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+      grad.addColorStop(0, "rgba(74, 78, 86, 0.88)");
+      grad.addColorStop(0.55, "rgba(44, 48, 56, 0.58)");
+      grad.addColorStop(1, "rgba(28, 32, 38, 0.0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    tex.update();
+    tex.hasAlpha = true;
+    return tex;
   }
 
   private createWindowTextures(scene: Scene): { diffuse: DynamicTexture; emissive: DynamicTexture } {
@@ -582,14 +763,19 @@ export class SkylineManager {
     this.lowRise.dispose();
     this.midRise.dispose();
     this.highRise.dispose();
+    this.rooftopMesh.dispose();
     this.rubbleMesh.dispose();
     for (const fx of this.collapsePool) {
       fx.proxyMesh.dispose();
-      fx.dustMesh.dispose();
+      for (const p of fx.puffs) p.mesh.dispose();
+      for (const c of fx.chunks) c.mesh.dispose();
     }
     this.material.dispose();
+    this.rooftopMaterial.dispose();
     this.rubbleMaterial.dispose();
     this.dustMaterial.dispose();
+    this.chunkMaterial.dispose();
+    this.dustTexture.dispose();
     this.windowTexture.dispose();
     this.windowEmissiveTexture.dispose();
   }

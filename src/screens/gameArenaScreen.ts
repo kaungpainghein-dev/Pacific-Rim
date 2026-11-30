@@ -16,8 +16,8 @@ import { JaegerBotController } from "../ai/jaegerBot";
 import { CombatSystem } from "../combat/combatSystem";
 import type { CombatSide, MatchResult } from "../combat/types";
 import { HarborWorld } from "../world/harborWorld";
+import { StormSky } from "../world/stormSky";
 import { getGroundElevation } from "../world/cityGrid";
-import { WATER_SURFACE_Y } from "../world/types";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "./types";
 
 function yieldFrame(): Promise<void> {
@@ -71,7 +71,8 @@ export class GameArenaScreen implements IGameScreen {
   private readonly tmpViewport: Viewport = new Viewport(0, 0, 1, 1);
   private readonly forwardUnit: Vector3 = new Vector3(0, 0, 1);
   private reticleEl: HTMLElement | null = null;
-  private glowLayer: GlowLayer | null = null;
+  private heroLight: DirectionalLight | null = null;
+  private stormSky: StormSky | null = null;
   private resizeObserver: Observer<AbstractEngine> | null = null;
   private beamImpactLocked: boolean = false;
   private botBeamImpactLocked: boolean = false;
@@ -108,11 +109,12 @@ export class GameArenaScreen implements IGameScreen {
     this.resizeObserver = this.engine.onResizeObservable.add(() => this.syncViewportSize());
     this.characterManager = new CharacterManager(this.scene);
 
-    // Dark Pacific storm night palette
-    this.scene.clearColor = new Color4(0.015, 0.03, 0.065, 1.0);
+    // Dark Pacific storm-night atmosphere (sky horizon & aerial depth haze)
+    this.scene.clearColor = new Color4(0.014, 0.028, 0.060, 1.0);
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogDensity = 0.0012;
-    this.scene.fogColor = new Color3(0.025, 0.05, 0.10);
+    this.scene.fogDensity = 0.00175;
+    this.scene.fogColor = new Color3(0.025, 0.052, 0.105);
+    this.scene.imageProcessingConfiguration.toneMappingEnabled = false;
     this.scene.imageProcessingConfiguration.contrast = 1.18;
     this.scene.imageProcessingConfiguration.exposure = 1.05;
   }
@@ -126,7 +128,6 @@ export class GameArenaScreen implements IGameScreen {
     this.world = await HarborWorld.createAsync(this.scene, (stage) => {
       if (badge) badge.textContent = `Deploying ${stage}...`;
     });
-    this.registerWorldGlow(true);
 
     const charParam = new URLSearchParams(window.location.search).get("char");
     const initialChar: CharacterId = charParam === "obsidian" ? "obsidian" : "gipsy";
@@ -136,6 +137,7 @@ export class GameArenaScreen implements IGameScreen {
 
   public update(deltaTime: number): void {
     this.updateFps(deltaTime);
+    this.stormSky?.update(deltaTime);
     if (this.world) {
       this.world.update(deltaTime);
     }
@@ -366,37 +368,40 @@ export class GameArenaScreen implements IGameScreen {
 
   private initLighting(): void {
     this.scene.createDefaultEnvironment({ createSkybox: false, createGround: false });
-    this.scene.environmentIntensity = 0.45;
+    this.scene.environmentIntensity = 0.68;
 
     const ambientLight = new HemisphericLight("arenaAmbient", new Vector3(0, 1, 0), this.scene);
-    ambientLight.intensity = 0.55;
-    ambientLight.diffuse = new Color3(0.32, 0.50, 0.78);
-    ambientLight.groundColor = new Color3(0.08, 0.13, 0.22);
+    ambientLight.intensity = 0.46;
+    ambientLight.diffuse = new Color3(0.30, 0.48, 0.78);
+    ambientLight.groundColor = new Color3(0.08, 0.12, 0.20);
 
-    const moonLight = new DirectionalLight("moonLight", new Vector3(-0.5, -1, 0.7).normalize(), this.scene);
-    moonLight.position = new Vector3(100, 200, -100);
-    moonLight.intensity = 1.25;
-    moonLight.diffuse = new Color3(0.60, 0.78, 0.98);
+    const moonLight = new DirectionalLight("moonLight", new Vector3(-0.45, -1.0, -0.75).normalize(), this.scene);
+    moonLight.position = new Vector3(80, 180, 100);
+    moonLight.intensity = 1.10;
+    moonLight.diffuse = new Color3(0.58, 0.76, 0.98);
+
+    const rimLight = new DirectionalLight("stormRim", new Vector3(0.85, -0.45, 0.65).normalize(), this.scene);
+    rimLight.position = new Vector3(-120, 100, -110);
+    rimLight.intensity = 0.75;
+    rimLight.diffuse = new Color3(0.28, 0.60, 0.95);
+
+    // Dedicated Jaeger key/fill so PBR armor stays legible without brightening the night city
+    const heroLight = new DirectionalLight("heroKeyFill", new Vector3(-0.30, -0.65, -1.0).normalize(), this.scene);
+    heroLight.position = new Vector3(60, 140, 140);
+    heroLight.intensity = 1.35;
+    heroLight.diffuse = new Color3(0.80, 0.88, 1.0);
+    heroLight.setEnabled(false);
+    this.heroLight = heroLight;
+
+    this.stormSky = new StormSky(this.scene);
 
     const glow = new GlowLayer("plasmaGlow", this.scene, {
-      mainTextureFixedSize: 256,
-      blurKernelSize: 14,
+      mainTextureFixedSize: 128,
+      blurKernelSize: 12,
     });
     glow.intensity = 1.15;
     glow.setExcludedByDefault(true);
-    this.glowLayer = glow;
     this.characterManager.setGlowLayer(glow);
-  }
-
-  private registerWorldGlow(include: boolean): void {
-    if (!this.glowLayer || !this.world) return;
-    for (const mesh of this.world.getBuildingMeshes()) {
-      if (include) {
-        this.glowLayer.addIncludedOnlyMesh(mesh);
-      } else {
-        this.glowLayer.removeIncludedOnlyMesh(mesh);
-      }
-    }
   }
 
   public async loadPlayer(charId: CharacterId = "gipsy"): Promise<void> {
@@ -421,6 +426,10 @@ export class GameArenaScreen implements IGameScreen {
     if (badge) badge.textContent = `Deploying ${defLabel}...`;
 
     try {
+      if (this.heroLight) {
+        this.heroLight.includedOnlyMeshes = [];
+        this.heroLight.setEnabled(false);
+      }
       if (this.enemyBot) {
         this.enemyBot.bot.dispose?.();
         this.enemyBot = null;
@@ -441,16 +450,10 @@ export class GameArenaScreen implements IGameScreen {
       const player = await this.characterManager.loadCharacter(
         charId,
         {
-          onFootstep: (footPos) => {
-            if (footPos.y < WATER_SURFACE_Y) {
-              this.world?.triggerWaterRipple(footPos, 1.0);
-            }
+          onFootstep: () => {
             this.cameraTrauma = Math.min(1.5, this.cameraTrauma + 0.68);
           },
           onMeleeImpact: (shockwavePos, strength) => {
-            if (shockwavePos.y < WATER_SURFACE_Y) {
-              this.world?.triggerWaterRipple(shockwavePos, strength);
-            }
             const botTarget = this.enemyBot?.bot;
             const dmg = botTarget ? (this.combat?.applyMeleeHit("player", shockwavePos, botTarget) ?? 0) : 0;
             const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
@@ -459,7 +462,6 @@ export class GameArenaScreen implements IGameScreen {
           onRangedFire: (muzzlePos, aimDir) => {
             this.beamImpactLocked = false;
             let collapsed = false;
-            let clampedDist: number | null = null;
             if (muzzlePos && aimDir && this.characterManager.player) {
               const hit = this.resolveBeamAgainstWorld(
                 "player",
@@ -470,13 +472,7 @@ export class GameArenaScreen implements IGameScreen {
               );
               if (hit.hitDist !== null) {
                 this.beamImpactLocked = true;
-                clampedDist = hit.hitDist;
                 collapsed = hit.collapsed;
-              }
-              if (aimDir.y < -0.02 && muzzlePos.y > 0) {
-                const hitDist = Math.min(clampedDist ?? 620, muzzlePos.y / -aimDir.y);
-                const splash = muzzlePos.add(aimDir.scale(hitDist));
-                if (splash.z > -45) this.world?.triggerWaterRipple(splash, 3.0);
               }
             }
             this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.35 + (collapsed ? 0.55 : 0));
@@ -501,18 +497,12 @@ export class GameArenaScreen implements IGameScreen {
       if (badge) badge.textContent = `Deploying ${botLabel}...`;
       const botChar = await this.characterManager.spawnNpc(botId, {
         onFootstep: (footPos) => {
-          if (footPos.y < WATER_SURFACE_Y) {
-            this.world?.triggerWaterRipple(footPos, 0.85);
-          }
           const p = this.characterManager.player;
           if (p && Vector3.DistanceSquared(footPos, p.position) < 140 * 140) {
             this.cameraTrauma = Math.min(1.2, this.cameraTrauma + 0.45);
           }
         },
         onMeleeImpact: (shockwavePos, strength) => {
-          if (shockwavePos.y < WATER_SURFACE_Y) {
-            this.world?.triggerWaterRipple(shockwavePos, strength * 0.8);
-          }
           const p = this.characterManager.player;
           const dmg = p ? (this.combat?.applyMeleeHit("bot", shockwavePos, p) ?? 0) : 0;
           const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
@@ -544,6 +534,11 @@ export class GameArenaScreen implements IGameScreen {
       botChar.position.set(botSpawn.x, botSpawn.y, botSpawn.z);
       botChar.rotation.y = Math.PI;
       this.enemyBot = new JaegerBotController(botChar);
+
+      if (this.heroLight) {
+        this.heroLight.includedOnlyMeshes = [...player.meshes, ...botChar.meshes];
+        this.heroLight.setEnabled(true);
+      }
 
       this.preferredRadius = DEFAULT_TPS_RADIUS;
       this.baseCameraTarget.set(player.position.x + BACK_OFFSET_RIGHT, player.position.y + BACK_PIVOT_UP, player.position.z);
@@ -678,8 +673,6 @@ export class GameArenaScreen implements IGameScreen {
       if (worldHit.kind === "building" && worldHit.building) {
         const collapsed = this.world?.damageMissileBuilding(worldHit.building, 95) ?? false;
         this.cameraTrauma = Math.min(1.9, this.cameraTrauma + (collapsed ? 0.70 : 0.25));
-      } else if (worldHit.kind === "water") {
-        this.world?.triggerWaterRipple(outHitPos, 1.4);
       }
       return true;
     }
@@ -806,10 +799,8 @@ export class GameArenaScreen implements IGameScreen {
     if (this.isResetting || !this.combat) return;
     this.isResetting = true;
     try {
-      this.registerWorldGlow(false);
       this.world?.dispose();
       this.world = await HarborWorld.createAsync(this.scene);
-      this.registerWorldGlow(true);
 
       const player = this.characterManager.player;
       if (player) {
@@ -918,6 +909,9 @@ export class GameArenaScreen implements IGameScreen {
       this.world.dispose();
       this.world = null;
     }
+    this.heroLight?.dispose();
+    this.stormSky?.dispose();
+    this.stormSky = null;
     this.scene.dispose();
   }
 }

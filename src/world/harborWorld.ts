@@ -10,7 +10,6 @@ import {
   type ICityLayout,
 } from "./cityLayout";
 import { CityGridManager, getGroundElevation } from "./cityGrid";
-import { WaterRippleManager } from "./waterRipples";
 import { SkylineManager } from "./skyline";
 import { TrafficManager } from "./traffic";
 
@@ -24,7 +23,6 @@ function yieldFrame(): Promise<void> {
 export class HarborWorld implements IWorldEnvironment {
   public readonly layout: ICityLayout;
   private cityGrid: CityGridManager;
-  private ripples: WaterRippleManager;
   private skyline: SkylineManager;
   private traffic: TrafficManager;
 
@@ -34,7 +32,6 @@ export class HarborWorld implements IWorldEnvironment {
       | {
           layout: ICityLayout;
           cityGrid: CityGridManager;
-          ripples: WaterRippleManager;
           skyline: SkylineManager;
           traffic: TrafficManager;
         }
@@ -42,14 +39,12 @@ export class HarborWorld implements IWorldEnvironment {
     if ("cityGrid" in sceneOrParts) {
       this.layout = sceneOrParts.layout;
       this.cityGrid = sceneOrParts.cityGrid;
-      this.ripples = sceneOrParts.ripples;
       this.skyline = sceneOrParts.skyline;
       this.traffic = sceneOrParts.traffic;
     } else {
       this.layout = createCityLayout();
       setActiveCityLayout(this.layout);
       this.cityGrid = new CityGridManager(sceneOrParts, this.layout);
-      this.ripples = new WaterRippleManager(sceneOrParts);
       this.skyline = new SkylineManager(sceneOrParts, this.layout);
       this.traffic = new TrafficManager(sceneOrParts, this.layout);
     }
@@ -68,18 +63,13 @@ export class HarborWorld implements IWorldEnvironment {
 
     onStage?.("Skyline towers");
     const skyline = new SkylineManager(scene, layout);
-    const ripples = new WaterRippleManager(scene);
     await yieldFrame();
 
     onStage?.("City streets");
     const traffic = new TrafficManager(scene, layout);
     await yieldFrame();
 
-    return new HarborWorld({ layout, cityGrid, ripples, skyline, traffic });
-  }
-
-  public triggerWaterRipple(worldPos: Vector3, intensity: number = 1.0): void {
-    this.ripples.trigger(worldPos, intensity);
+    return new HarborWorld({ layout, cityGrid, skyline, traffic });
   }
 
   public getBuildingMeshes(): Mesh[] {
@@ -186,7 +176,6 @@ export class HarborWorld implements IWorldEnvironment {
   public update(deltaTime: number): void {
     this.cityGrid.update(deltaTime);
     this.skyline.update(deltaTime);
-    this.ripples.update(deltaTime);
     this.traffic.update(deltaTime);
   }
 
@@ -195,7 +184,6 @@ export class HarborWorld implements IWorldEnvironment {
       setActiveCityLayout(null);
     }
     this.cityGrid.dispose();
-    this.ripples.dispose();
     this.skyline.dispose();
     this.traffic.dispose();
   }

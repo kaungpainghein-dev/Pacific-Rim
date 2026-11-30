@@ -2,7 +2,10 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { Material } from "@babylonjs/core/Materials/material";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3, Color3, Matrix, Quaternion } from "@babylonjs/core/Maths/math";
 import {
   HARBOR_RAMP_START_Z,
@@ -58,8 +61,11 @@ export function getGroundElevation(x: number, z: number, _currentY: number = 0):
 
 export class CityGridManager {
   private meshes: Mesh[] = [];
-  private materials: StandardMaterial[] = [];
+  private materials: Material[] = [];
+  private textures: Texture[] = [];
   private beaconMaterial: StandardMaterial | null = null;
+  private waterMaterial: StandardMaterial | null = null;
+  private waterNormalTex: DynamicTexture | null = null;
   private time: number = 0;
 
   constructor(scene: Scene, layout: ICityLayout) {
@@ -75,7 +81,7 @@ export class CityGridManager {
       m.freezeWorldMatrix();
     }
     for (const mat of this.materials) {
-      if (mat !== this.beaconMaterial) {
+      if (mat !== this.beaconMaterial && mat !== this.waterMaterial) {
         mat.freeze();
       }
     }
@@ -86,8 +92,8 @@ export class CityGridManager {
     seabed.position.set(0, SEABED_Y, 280);
 
     const seabedMat = new StandardMaterial("seabedMat", scene);
-    seabedMat.diffuseColor = new Color3(0.04, 0.06, 0.09);
-    seabedMat.specularColor = new Color3(0.02, 0.03, 0.04);
+    seabedMat.diffuseColor = new Color3(0.015, 0.024, 0.038);
+    seabedMat.specularColor = new Color3(0.01, 0.015, 0.02);
     seabedMat.roughness = 0.95;
     seabed.material = seabedMat;
 
@@ -98,13 +104,21 @@ export class CityGridManager {
     const water = MeshBuilder.CreateGround("harborWaterSurface", { width: 1200, height: 700, subdivisions: 1 }, scene);
     water.position.set(0, WATER_SURFACE_Y, 305);
 
+    const waveNormal = this.createWaterNormalTexture(scene);
+    waveNormal.uScale = 6;
+    waveNormal.vScale = 4;
+    this.waterNormalTex = waveNormal;
+
     const waterMat = new StandardMaterial("harborWaterMat", scene);
-    waterMat.diffuseColor = new Color3(0.03, 0.08, 0.12);
-    waterMat.specularColor = new Color3(0.45, 0.65, 0.85);
-    waterMat.specularPower = 72;
-    waterMat.alpha = 0.80;
+    waterMat.diffuseColor = new Color3(0.008, 0.022, 0.042);
+    waterMat.specularColor = new Color3(0.24, 0.36, 0.50);
+    waterMat.specularPower = 96;
+    waterMat.bumpTexture = waveNormal;
+    waterMat.bumpTexture.level = 0.35;
+    waterMat.alpha = 0.90;
     water.material = waterMat;
 
+    this.waterMaterial = waterMat;
     this.track(water, waterMat);
   }
 
@@ -133,9 +147,13 @@ export class CityGridManager {
     );
     ramp.rotation.x = theta;
 
+    const { albedoTex: concreteAlbedo, bumpTex: concreteBump } = this.createConcreteSlabTextures(scene, 36, 4);
     const rampMat = new StandardMaterial("harborSlopeMat", scene);
-    rampMat.diffuseColor = new Color3(0.09, 0.11, 0.15);
-    rampMat.specularColor = new Color3(0.12, 0.16, 0.22);
+    rampMat.diffuseTexture = concreteAlbedo;
+    rampMat.bumpTexture = concreteBump;
+    rampMat.bumpTexture.level = 0.55;
+    rampMat.diffuseColor = new Color3(0.78, 0.82, 0.88);
+    rampMat.specularColor = new Color3(0.14, 0.18, 0.24);
     ramp.material = rampMat;
     this.track(ramp, rampMat);
 
@@ -154,19 +172,27 @@ export class CityGridManager {
     const deck = MeshBuilder.CreateGround("cityRoadDeck", { width: 1200, height: 600, subdivisions: 2 }, scene);
     deck.position.set(0, SEAWALL_DECK_Y, -345);
 
+    const { albedoTex, bumpTex } = this.createWetAsphaltTextures(scene);
     const deckMat = new StandardMaterial("cityDeckMat", scene);
-    deckMat.diffuseColor = new Color3(0.045, 0.055, 0.075);
-    deckMat.specularColor = new Color3(0.18, 0.23, 0.30);
-    deckMat.roughness = 0.68;
+    deckMat.diffuseTexture = albedoTex;
+    deckMat.bumpTexture = bumpTex;
+    deckMat.bumpTexture.level = 0.26;
+    deckMat.diffuseColor = new Color3(0.95, 0.98, 1.0);
+    deckMat.specularColor = new Color3(0.14, 0.17, 0.22);
+    deckMat.specularPower = 56;
     deck.material = deckMat;
     this.track(deck, deckMat);
   }
 
   private createRoadsAndSidewalks(scene: Scene, layout: ICityLayout): void {
-    // 1. Merged Sidewalk Pads around 1x1, 2x1, 1x2, and 2x2 building blocks
+    // 1. Textured Concrete Sidewalk Pads around 1x1, 2x1, 1x2, and 2x2 building blocks
+    const { albedoTex: swAlbedo, bumpTex: swBump } = this.createConcreteSlabTextures(scene, 5, 5);
     const padBase = MeshBuilder.CreateBox("sidewalkPadBase", { width: 1, height: 0.24, depth: 1 }, scene);
     const padMat = new StandardMaterial("sidewalkPadMat", scene);
-    padMat.diffuseColor = new Color3(0.17, 0.165, 0.155);
+    padMat.diffuseTexture = swAlbedo;
+    padMat.bumpTexture = swBump;
+    padMat.bumpTexture.level = 0.45;
+    padMat.diffuseColor = new Color3(0.86, 0.85, 0.84);
     padMat.specularColor = new Color3(0.08, 0.08, 0.08);
     padBase.material = padMat;
     this.track(padBase, padMat);
@@ -189,19 +215,54 @@ export class CityGridManager {
       padBase.setEnabled(false);
     }
 
-    // 2. Uniform Road Centerlines generated strictly from `1` (road) cells (weathered gray-white paint)
-    const stripeBase = MeshBuilder.CreateBox("roadYellowStripeBase", { width: 0.55, height: 0.12, depth: 9.0 }, scene);
-    const yellowMat = new StandardMaterial("yellowStripeMat", scene);
-    yellowMat.diffuseColor = new Color3(0.46, 0.47, 0.48);
-    yellowMat.emissiveColor = new Color3(0.04, 0.04, 0.042);
-    yellowMat.zOffset = -2; // Prevent Z-fighting against road deck during camera shake
-    stripeBase.material = yellowMat;
-    this.track(stripeBase, yellowMat);
+    // 2. Flat Road Markings (zero-height decals with zOffset so lines sit flush on asphalt)
+    const stripeBase = MeshBuilder.CreateGround("roadYellowStripeBase", { width: 0.55, height: 9.0, subdivisions: 1 }, scene);
+    const stripeMat = new StandardMaterial("yellowStripeMat", scene);
+    stripeMat.diffuseColor = new Color3(0.50, 0.52, 0.54);
+    stripeMat.emissiveColor = new Color3(0.04, 0.04, 0.045);
+    stripeMat.specularColor = Color3.Black();
+    stripeMat.zOffset = -4;
+    stripeBase.material = stripeMat;
+    this.track(stripeBase, stripeMat);
+
+    const edgeBase = MeshBuilder.CreateGround("roadEdgeStripeBase", { width: 0.36, height: layout.cellSize, subdivisions: 1 }, scene);
+    edgeBase.material = stripeMat;
+    this.meshes.push(edgeBase);
+
+    const crosswalkBase = MeshBuilder.CreateGround("roadCrosswalkBar", { width: 3.0, height: 1.0, subdivisions: 1 }, scene);
+    crosswalkBase.material = stripeMat;
+    this.meshes.push(crosswalkBase);
+
+    // Curbside streetlights (dark poles + warm glowing heads + soft wet asphalt glow pools)
+    const poleBase = MeshBuilder.CreateCylinder("streetLampPole", { diameter: 0.5, height: 14 }, scene);
+    const poleMat = new StandardMaterial("streetLampPoleMat", scene);
+    poleMat.diffuseColor = new Color3(0.12, 0.14, 0.18);
+    poleMat.specularColor = new Color3(0.25, 0.28, 0.32);
+    poleBase.material = poleMat;
+    this.track(poleBase, poleMat);
+
+    const headBase = MeshBuilder.CreateBox("streetLampHead", { width: 1.8, height: 0.45, depth: 0.9 }, scene);
+    const headMat = new StandardMaterial("streetLampHeadMat", scene);
+    headMat.diffuseColor = new Color3(1.0, 0.85, 0.62);
+    headMat.emissiveColor = new Color3(0.85, 0.64, 0.34);
+    headBase.material = headMat;
+    this.track(headBase, headMat);
 
     const yellowMatrices: number[] = [];
+    const edgeMatrices: number[] = [];
+    const crosswalkMatrices: number[] = [];
+    const poleMatrices: number[] = [];
+    const headMatrices: number[] = [];
     const qRot90 = Quaternion.RotationYawPitchRoll(Math.PI / 2, 0, 0);
     const unitScale = new Vector3(1, 1, 1);
     const halfCell = layout.cellSize * 0.5;
+    const laneEdgeOffset = halfCell - 4.2;
+
+    const pushMat = (arr: number[], x: number, y: number, z: number, q: Quaternion) => {
+      tmpPos.set(x, y, z);
+      Matrix.ComposeToRef(unitScale, q, tmpPos, tempMat);
+      for (let f = 0; f < 16; f++) arr.push(tempMat.m[f]);
+    };
 
     for (let r = 0; r < layout.rows; r++) {
       for (let c = 0; c < layout.cols; c++) {
@@ -214,49 +275,111 @@ export class CityGridManager {
         const roadW = c - 1 >= 0 && layout.grid[r][c - 1] === 1;
         const roadE = c + 1 < layout.cols && layout.grid[r][c + 1] === 1;
 
-        // Draw uniform double-yellow dashes along straight segments; leave intersections open
-        const isNsCorridor = (roadN || roadS) && !(roadW && roadE);
-        const isEwCorridor = (roadW || roadE) && !(roadN && roadS);
+        const hasNs = roadN || roadS;
+        const hasEw = roadW || roadE;
+        const isNsCorridor = hasNs && !hasEw;
+        const isEwCorridor = hasEw && !hasNs;
+        const isJunction = hasNs && hasEw;
 
         if (isNsCorridor) {
           for (const zOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
             for (const xOff of [-0.45, 0.45]) {
-              tmpPos.set(cx + xOff, SEAWALL_DECK_Y + 0.08, cz + zOff);
-              Matrix.ComposeToRef(unitScale, qIdentity, tmpPos, tempMat);
-              for (let f = 0; f < 16; f++) yellowMatrices.push(tempMat.m[f]);
+              pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.05, cz + zOff, qIdentity);
+            }
+          }
+          for (const side of [-laneEdgeOffset, laneEdgeOffset]) {
+            pushMat(edgeMatrices, cx + side, SEAWALL_DECK_Y + 0.05, cz, qIdentity);
+          }
+          if (r % 2 === 1) {
+            for (const side of [-1, 1]) {
+              const px = cx + side * (halfCell - 2.0);
+              pushMat(poleMatrices, px, SEAWALL_DECK_Y + 7.0, cz, qIdentity);
+              pushMat(headMatrices, px - side * 1.1, SEAWALL_DECK_Y + 13.8, cz, qIdentity);
             }
           }
         } else if (isEwCorridor) {
           for (const xOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
             for (const zOff of [-0.45, 0.45]) {
-              tmpPos.set(cx + xOff, SEAWALL_DECK_Y + 0.08, cz + zOff);
-              Matrix.ComposeToRef(unitScale, qRot90, tmpPos, tempMat);
-              for (let f = 0; f < 16; f++) yellowMatrices.push(tempMat.m[f]);
+              pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.05, cz + zOff, qRot90);
             }
+          }
+          for (const side of [-laneEdgeOffset, laneEdgeOffset]) {
+            pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.05, cz + side, qRot90);
+          }
+          if (c % 2 === 1) {
+            for (const side of [-1, 1]) {
+              const pz = cz + side * (halfCell - 2.0);
+              pushMat(poleMatrices, cx, SEAWALL_DECK_Y + 7.0, pz, qRot90);
+              pushMat(headMatrices, cx, SEAWALL_DECK_Y + 13.8, pz - side * 1.1, qRot90);
+            }
+          }
+        } else if (isJunction) {
+          // Leave +, T, and L junctions open without cutting center dashes across incoming lanes
+          const armCount = (roadN ? 1 : 0) + (roadS ? 1 : 0) + (roadW ? 1 : 0) + (roadE ? 1 : 0);
+          if (armCount === 4) {
+            const cbOff = halfCell - 4.5;
+            for (let bar = -14; bar <= 14; bar += 5.6) {
+              pushMat(crosswalkMatrices, cx + bar, SEAWALL_DECK_Y + 0.05, cz + cbOff, qRot90);
+              pushMat(crosswalkMatrices, cx + bar, SEAWALL_DECK_Y + 0.05, cz - cbOff, qRot90);
+              pushMat(crosswalkMatrices, cx + cbOff, SEAWALL_DECK_Y + 0.05, cz + bar, qIdentity);
+              pushMat(crosswalkMatrices, cx - cbOff, SEAWALL_DECK_Y + 0.05, cz + bar, qIdentity);
+            }
+          }
+          // Continue dotted centerline along the through-road & outer curb along the closed side of T-junctions
+          if (armCount === 3) {
+            if (roadN && roadS) {
+              for (const zOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
+                for (const xOff of [-0.45, 0.45]) {
+                  pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.05, cz + zOff, qIdentity);
+                }
+              }
+            } else if (roadW && roadE) {
+              for (const xOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
+                for (const zOff of [-0.45, 0.45]) {
+                  pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.05, cz + zOff, qRot90);
+                }
+              }
+            }
+            if (!roadS) pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.05, cz + laneEdgeOffset, qRot90);
+            if (!roadN) pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.05, cz - laneEdgeOffset, qRot90);
+            if (!roadE) pushMat(edgeMatrices, cx + laneEdgeOffset, SEAWALL_DECK_Y + 0.05, cz, qIdentity);
+            if (!roadW) pushMat(edgeMatrices, cx - laneEdgeOffset, SEAWALL_DECK_Y + 0.05, cz, qIdentity);
           }
         }
       }
     }
 
-    if (yellowMatrices.length > 0) {
-      stripeBase.thinInstanceSetBuffer("matrix", new Float32Array(yellowMatrices), 16);
-    } else {
-      stripeBase.setEnabled(false);
-    }
+    const bindOrHide = (mesh: Mesh, arr: number[]) => {
+      if (arr.length > 0) {
+        mesh.thinInstanceSetBuffer("matrix", new Float32Array(arr), 16);
+      } else {
+        mesh.setEnabled(false);
+      }
+    };
+    bindOrHide(stripeBase, yellowMatrices);
+    bindOrHide(edgeBase, edgeMatrices);
+    bindOrHide(crosswalkBase, crosswalkMatrices);
+    bindOrHide(poleBase, poleMatrices);
+    bindOrHide(headBase, headMatrices);
   }
 
   private createDockContainers(scene: Scene): void {
+    const ribBump = this.createCorrugatedBumpTexture(scene);
     const baseMesh = MeshBuilder.CreateBox("containerBase", { width: 12.0, height: 2.6, depth: 2.4 }, scene);
     const containerMat = new StandardMaterial("containerMat", scene);
-    containerMat.diffuseColor = new Color3(0.13, 0.23, 0.38);
-    containerMat.specularColor = new Color3(0.16, 0.20, 0.26);
+    containerMat.diffuseColor = new Color3(0.14, 0.24, 0.38);
+    containerMat.specularColor = new Color3(0.22, 0.28, 0.36);
+    containerMat.bumpTexture = ribBump;
+    containerMat.bumpTexture.level = 0.45;
     baseMesh.material = containerMat;
     this.track(baseMesh, containerMat);
 
     const redMesh = MeshBuilder.CreateBox("containerRedBase", { width: 12.0, height: 2.6, depth: 2.4 }, scene);
     const redMat = new StandardMaterial("containerRedMat", scene);
-    redMat.diffuseColor = new Color3(0.38, 0.13, 0.11);
-    redMat.specularColor = new Color3(0.12, 0.13, 0.15);
+    redMat.diffuseColor = new Color3(0.38, 0.14, 0.12);
+    redMat.specularColor = new Color3(0.18, 0.20, 0.22);
+    redMat.bumpTexture = ribBump;
+    redMat.bumpTexture.level = 0.45;
     redMesh.material = redMat;
     this.track(redMesh, redMat);
 
@@ -312,13 +435,176 @@ export class CityGridManager {
   public update(deltaTime: number): void {
     this.time += deltaTime;
 
+    if (this.waterNormalTex) {
+      this.waterNormalTex.uOffset = (this.time * 0.022) % 1;
+      this.waterNormalTex.vOffset = (this.time * 0.015) % 1;
+    }
     if (this.beaconMaterial) {
       const flash = Math.sin(this.time * 5.0) > 0.2 ? 1.0 : 0.08;
       this.beaconMaterial.emissiveColor.set(flash * 0.95, flash * 0.12, flash * 0.12);
     }
   }
 
-  private track(mesh: Mesh, material: StandardMaterial): void {
+  private createWaterNormalTexture(scene: Scene): DynamicTexture {
+    const size = 256;
+    const tex = new DynamicTexture("harborWaveNormal", size, scene, false);
+    const ctx = tex.getContext();
+    const img = ctx.getImageData(0, 0, size, size);
+    const d = img.data;
+    const tau = Math.PI * 2;
+    for (let y = 0; y < size; y++) {
+      const v = (y / size) * tau;
+      for (let x = 0; x < size; x++) {
+        const u = (x / size) * tau;
+        const dx = Math.cos(u * 2 + v) * 0.14 + Math.cos(u * 4 - v * 2) * 0.07;
+        const dy = Math.sin(v * 2 - u) * 0.14 + Math.sin(v * 4 + u * 2) * 0.07;
+        const idx = (y * size + x) * 4;
+        d[idx] = Math.round((0.5 + dx * 0.5) * 255);
+        d[idx + 1] = Math.round((0.5 + dy * 0.5) * 255);
+        d[idx + 2] = 248;
+        d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    tex.update();
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    this.textures.push(tex);
+    return tex;
+  }
+
+  private createWetAsphaltTextures(scene: Scene): {
+    albedoTex: DynamicTexture;
+    bumpTex: DynamicTexture;
+  } {
+    const size = 256;
+    const albedoTex = new DynamicTexture("roadAsphaltAlbedo", size, scene, false);
+    const bumpTex = new DynamicTexture("roadWetBump", size, scene, false);
+    const aCtx = albedoTex.getContext();
+    const bCtx = bumpTex.getContext();
+    const aImg = aCtx.getImageData(0, 0, size, size);
+    const bImg = bCtx.getImageData(0, 0, size, size);
+    let seed = 9182;
+    const rnd = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+
+    // Pure granular rough asphalt stone aggregate (zero periodic lines/ridges)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const fine = (rnd() - 0.5) * 26;
+        const grit = rnd() > 0.88 ? 10 : rnd() < 0.10 ? -8 : 0;
+        const base = Math.max(14, Math.min(56, Math.round(30 + fine + grit)));
+
+        const idx = (y * size + x) * 4;
+        aImg.data[idx] = base;
+        aImg.data[idx + 1] = base + 2;
+        aImg.data[idx + 2] = base + 5;
+        aImg.data[idx + 3] = 255;
+
+        bImg.data[idx] = Math.round(128 + (rnd() - 0.5) * 44);
+        bImg.data[idx + 1] = Math.round(128 + (rnd() - 0.5) * 44);
+        bImg.data[idx + 2] = 246;
+        bImg.data[idx + 3] = 255;
+      }
+    }
+    aCtx.putImageData(aImg, 0, 0);
+    bCtx.putImageData(bImg, 0, 0);
+    albedoTex.update();
+    bumpTex.update();
+    for (const tex of [albedoTex, bumpTex]) {
+      tex.wrapU = Texture.WRAP_ADDRESSMODE;
+      tex.wrapV = Texture.WRAP_ADDRESSMODE;
+      tex.uScale = 120;
+      tex.vScale = 60;
+      this.textures.push(tex);
+    }
+    return { albedoTex, bumpTex };
+  }
+
+  private createConcreteSlabTextures(
+    scene: Scene,
+    uScale: number,
+    vScale: number
+  ): { albedoTex: DynamicTexture; bumpTex: DynamicTexture } {
+    const size = 256;
+    const albedoTex = new DynamicTexture(`concreteAlbedo_${uScale}`, size, scene, false);
+    const bumpTex = new DynamicTexture(`concreteBump_${uScale}`, size, scene, false);
+    const aCtx = albedoTex.getContext();
+    const bCtx = bumpTex.getContext();
+    const aImg = aCtx.getImageData(0, 0, size, size);
+    const bImg = bCtx.getImageData(0, 0, size, size);
+
+    let seed = 4211;
+    const rnd = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+
+    const slab = 64;
+    for (let y = 0; y < size; y++) {
+      const sy = y % slab;
+      const isJointY = sy <= 1 || sy >= slab - 1;
+      for (let x = 0; x < size; x++) {
+        const sx = x % slab;
+        const isJointX = sx <= 1 || sx >= slab - 1;
+        const isJoint = isJointX || isJointY;
+        const tileTint = (((Math.floor(x / slab) + Math.floor(y / slab) * 3) % 4) - 1.5) * 4;
+        const grain = (rnd() - 0.5) * 16;
+        const val = isJoint
+          ? 24
+          : Math.max(36, Math.min(92, Math.round(62 + tileTint + grain)));
+
+        const idx = (y * size + x) * 4;
+        aImg.data[idx] = val;
+        aImg.data[idx + 1] = val;
+        aImg.data[idx + 2] = val + 2;
+        aImg.data[idx + 3] = 255;
+
+        bImg.data[idx] = isJointX ? 86 : Math.round(128 + (rnd() - 0.5) * 20);
+        bImg.data[idx + 1] = isJointY ? 86 : Math.round(128 + (rnd() - 0.5) * 20);
+        bImg.data[idx + 2] = isJoint ? 210 : 248;
+        bImg.data[idx + 3] = 255;
+      }
+    }
+    aCtx.putImageData(aImg, 0, 0);
+    bCtx.putImageData(bImg, 0, 0);
+    albedoTex.update();
+    bumpTex.update();
+    for (const tex of [albedoTex, bumpTex]) {
+      tex.wrapU = Texture.WRAP_ADDRESSMODE;
+      tex.wrapV = Texture.WRAP_ADDRESSMODE;
+      tex.uScale = uScale;
+      tex.vScale = vScale;
+      this.textures.push(tex);
+    }
+    return { albedoTex, bumpTex };
+  }
+
+  private createCorrugatedBumpTexture(scene: Scene): DynamicTexture {
+    const tex = new DynamicTexture("containerRibNormal", { width: 128, height: 64 }, scene, false);
+    const ctx = tex.getContext();
+    const img = ctx.getImageData(0, 0, 128, 64);
+    for (let x = 0; x < 128; x++) {
+      const nx = Math.round(128 + Math.cos((x / 128) * Math.PI * 2 * 16) * 48);
+      for (let y = 0; y < 64; y++) {
+        const idx = (y * 128 + x) * 4;
+        img.data[idx] = nx;
+        img.data[idx + 1] = 128;
+        img.data[idx + 2] = 245;
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    tex.update();
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    this.textures.push(tex);
+    return tex;
+  }
+
+  private track(mesh: Mesh, material: Material): void {
     this.meshes.push(mesh);
     this.materials.push(material);
   }
@@ -328,6 +614,10 @@ export class CityGridManager {
     this.meshes = [];
     this.materials.forEach((mat) => mat.dispose());
     this.materials = [];
+    this.textures.forEach((t) => t.dispose());
+    this.textures = [];
     this.beaconMaterial = null;
+    this.waterMaterial = null;
+    this.waterNormalTex = null;
   }
 }

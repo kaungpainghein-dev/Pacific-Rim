@@ -19,6 +19,5 @@ export const JAEGER_COLLISION_RADIUS = 13.0;
  */
 export interface IWorldEnvironment {
   update(deltaTime: number): void;
-  triggerWaterRipple(worldPos: Vector3, intensity?: number): void;
   dispose(): void;
 }
