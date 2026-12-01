@@ -3,6 +3,7 @@ import type { Engine } from "@babylonjs/core/Engines/engine";
 import { Vector3, Color3, Color4 } from "@babylonjs/core/Maths/math";
 import { Space } from "@babylonjs/core/Maths/math.axis";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
@@ -47,8 +48,7 @@ export class HangarScreen implements IGameScreen {
   private bay!: HangarBay;
   private glowLayer: GlowLayer | null = null;
   private ambientLight!: HemisphericLight;
-  private overheadLight!: DirectionalLight;
-  private rimLight!: DirectionalLight;
+  private faceKeyLight!: DirectionalLight;
   private baseEmissives = new Map<Material, Color3>();
   private fanNode: TransformNode | null = null;
   private activeCharId: CharacterId = "gipsy";
@@ -157,23 +157,22 @@ export class HangarScreen implements IGameScreen {
     this.scene.environmentIntensity = 0.45;
 
     this.ambientLight = new HemisphericLight("hangarAmbient", new Vector3(0, 1, 0), this.scene);
-    this.ambientLight.intensity = 0.40;
+    this.ambientLight.intensity = 0.55;
     this.ambientLight.diffuse = new Color3(0.68, 0.70, 0.73);
     this.ambientLight.groundColor = new Color3(0.12, 0.12, 0.13);
 
-    this.overheadLight = new DirectionalLight("hangarOverhead", new Vector3(0.15, -1, 0.35).normalize(), this.scene);
-    this.overheadLight.intensity = 0.65;
-    this.overheadLight.diffuse = new Color3(0.96, 0.95, 0.93);
-
-    this.rimLight = new DirectionalLight("hangarRim", new Vector3(-0.7, -0.2, -0.55).normalize(), this.scene);
-    this.rimLight.intensity = 0.45;
-    this.rimLight.diffuse = new Color3(0.62, 0.66, 0.72);
+    // Front face/chest key light scoped exclusively to Jaeger meshes (4 active lights total in Standby)
+    this.faceKeyLight = new DirectionalLight("hangarFaceKey", new Vector3(0, -0.28, 1.0).normalize(), this.scene);
+    this.faceKeyLight.intensity = 1.45;
+    this.faceKeyLight.diffuse = new Color3(0.96, 0.96, 0.95);
+    this.faceKeyLight.setEnabled(false);
 
     this.glowLayer = new GlowLayer("hangarGlow", this.scene, {
       mainTextureFixedSize: 128,
       blurKernelSize: 12,
     });
     this.glowLayer.intensity = 0;
+    this.glowLayer.isEnabled = false;
     this.glowLayer.setExcludedByDefault(true);
     this.characterManager.setGlowLayer(this.glowLayer);
   }
@@ -268,6 +267,7 @@ export class HangarScreen implements IGameScreen {
     if (this.isIgniting || this.characterManager.isLoading) return;
     this.isIgniting = true;
     this.ignitionElapsed = 0;
+    if (this.glowLayer) this.glowLayer.isEnabled = true;
     document.getElementById("hangar-hud")?.classList.add("is-igniting");
   }
 
@@ -285,6 +285,18 @@ export class HangarScreen implements IGameScreen {
     const subEl = document.getElementById("hangar-jaeger-sub");
     if (statusEl) statusEl.textContent = "POWERING BAY GANTRY...";
 
+    const hiddenMeshes: AbstractMesh[] = [];
+    const meshObserver = this.scene.onNewMeshAddedObservable.add((m) => {
+      if (m.isVisible) {
+        m.isVisible = false;
+        hiddenMeshes.push(m);
+      }
+    });
+
+    // Disable faceKeyLight while swapping so an empty includedOnlyMeshes list never lights the whole hangar bay
+    this.faceKeyLight.setEnabled(false);
+    this.faceKeyLight.includedOnlyMeshes = [];
+
     try {
       this.baseEmissives.clear();
       this.fanNode = null;
@@ -294,13 +306,15 @@ export class HangarScreen implements IGameScreen {
       player.rotation.y = 0;
       player.update(0);
       this.fanNode = this.scene.getTransformNodeByName("Fan_05") ?? this.scene.getBoneByName("Fan_05")?.getTransformNode() ?? null;
+      this.faceKeyLight.includedOnlyMeshes = [...player.meshes];
+      this.faceKeyLight.setEnabled(player.meshes.length > 0);
       this.resetCamera();
 
       // Snapshot original emissives so Standby dims the Jaeger dark and Ignition blazes back on
       for (const m of player.meshes) {
         const mat = m.material as (Material & { emissiveColor?: Color3; maxSimultaneousLights?: number }) | null;
         if (mat) {
-          if ("maxSimultaneousLights" in mat) mat.maxSimultaneousLights = 8;
+          if ("maxSimultaneousLights" in mat) mat.maxSimultaneousLights = 4;
           if (!this.baseEmissives.has(mat) && mat.emissiveColor) {
             this.baseEmissives.set(mat, mat.emissiveColor.clone());
           }
@@ -315,6 +329,9 @@ export class HangarScreen implements IGameScreen {
     } catch (err) {
       console.error("[Hangar] Load error:", err);
       if (statusEl) statusEl.textContent = "BAY TELEMETRY ERROR";
+    } finally {
+      this.scene.onNewMeshAddedObservable.remove(meshObserver);
+      for (const m of hiddenMeshes) m.isVisible = true;
     }
   }
 
@@ -329,9 +346,7 @@ export class HangarScreen implements IGameScreen {
       this.glowLayer.intensity = Math.max(0, (level - 0.04) * 0.95);
     }
     const lit = Math.min(1, level);
-    this.ambientLight.intensity = 0.28 + lit * 0.18;
-    this.overheadLight.intensity = 0.55 + lit * 0.60;
-    this.rimLight.intensity = 0.45 + lit * 0.40;
+    this.ambientLight.intensity = 0.55 + lit * 0.14;
   }
 
   public dispose(): void {

@@ -141,7 +141,8 @@
   left: 50%;
   transform: translate(-50%, -50%);
   z-index: 35;
-  min-width: 280px;
+  box-sizing: border-box;
+  width: min(320px, 88vw);
   padding: 8px;
   background: linear-gradient(135deg, #cbd5e1, #334155 48%, #64748b);
   clip-path: polygon(
@@ -274,6 +275,34 @@ body.mobile-layout .hp-hud-row {
 body.mobile-layout .hp-track {
   height: 13px;
 }
+body.mobile-layout #match-result-modal,
+body.mobile-layout #pause-modal {
+  width: min(290px, 86vw);
+  max-height: 88dvh;
+  padding: 5px;
+}
+body.mobile-layout .match-result-inner {
+  padding: 16px 18px;
+  max-height: calc(88dvh - 10px);
+  overflow-y: auto;
+}
+body.mobile-layout #match-result-title,
+body.mobile-layout #pause-title {
+  font-size: 19px;
+  letter-spacing: 0.10em;
+}
+body.mobile-layout #pause-title {
+  margin-bottom: 12px;
+}
+body.mobile-layout #match-result-sub {
+  font-size: 11px;
+  margin-bottom: 12px;
+}
+body.mobile-layout .match-result-actions button,
+body.mobile-layout .pause-actions button {
+  padding: 8px 14px;
+  font-size: 11px;
+}
 @media (max-width: 746px), ((hover: none) and (pointer: coarse) and (max-width: 1024px)) {
   #player-hud-wrap {
     top: 10px;
@@ -294,5 +323,33 @@ body.mobile-layout .hp-track {
   }
   .hp-track {
     height: 13px;
+  }
+  #match-result-modal,
+  #pause-modal {
+    width: min(290px, 86vw);
+    max-height: 88dvh;
+    padding: 5px;
+  }
+  .match-result-inner {
+    padding: 16px 18px;
+    max-height: calc(88dvh - 10px);
+    overflow-y: auto;
+  }
+  #match-result-title,
+  #pause-title {
+    font-size: 19px;
+    letter-spacing: 0.10em;
+  }
+  #pause-title {
+    margin-bottom: 12px;
+  }
+  #match-result-sub {
+    font-size: 11px;
+    margin-bottom: 12px;
+  }
+  .match-result-actions button,
+  .pause-actions button {
+    padding: 8px 14px;
+    font-size: 11px;
   }
 }

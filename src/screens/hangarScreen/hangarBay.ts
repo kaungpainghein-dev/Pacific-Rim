@@ -26,13 +26,13 @@ export class HangarBay {
     steelMat.diffuseColor = new Color3(0.15, 0.155, 0.16);
     steelMat.specularColor = new Color3(0.28, 0.28, 0.29);
     steelMat.specularPower = 36;
-    steelMat.maxSimultaneousLights = 8;
+    steelMat.maxSimultaneousLights = 4;
     this.materials.push(steelMat);
 
     const trimMat = new StandardMaterial("hangarTrimMat", scene);
     trimMat.diffuseColor = new Color3(0.28, 0.29, 0.30);
     trimMat.specularColor = new Color3(0.42, 0.42, 0.44);
-    trimMat.maxSimultaneousLights = 8;
+    trimMat.maxSimultaneousLights = 4;
     this.materials.push(trimMat);
 
     const klaxonMat = new StandardMaterial("hangarKlaxonMat", scene);
@@ -67,14 +67,14 @@ export class HangarBay {
       this.meshes.push(beam);
     }
 
-    // 2 bay floodlights (left & right) aimed at the Jaeger's face + 2 overhead lights pointing down
-    const bayLightSpecs = [
-      { pos: new Vector3(-26, 72, -24), target: new Vector3(0, 71, 0), intensity: 1.85, angle: Math.PI / 2.2 },
-      { pos: new Vector3(26, 72, -24), target: new Vector3(0, 71, 0), intensity: 1.85, angle: Math.PI / 2.2 },
-      { pos: new Vector3(-12, 89, -4), target: new Vector3(0, 68, 0), intensity: 1.65, angle: Math.PI / 2.0 },
-      { pos: new Vector3(12, 89, -4), target: new Vector3(0, 68, 0), intensity: 1.65, angle: Math.PI / 2.0 },
+    // 4 visible bay floodlight fixtures (2 upper roof lights forward of face at z=-12 + 2 flanking bay fixtures)
+    const fixtureSpecs = [
+      { pos: new Vector3(-12, 86, -12), target: new Vector3(0, 72, -2), hasSpot: true, intensity: 3.2, angle: Math.PI / 2.2 },
+      { pos: new Vector3(12, 86, -12), target: new Vector3(0, 72, -2), hasSpot: true, intensity: 3.2, angle: Math.PI / 2.2 },
+      { pos: new Vector3(-26, 72, -24), target: new Vector3(0, 71, 0), hasSpot: false, intensity: 0, angle: Math.PI / 2 },
+      { pos: new Vector3(26, 72, -24), target: new Vector3(0, 71, 0), hasSpot: false, intensity: 0, angle: Math.PI / 2 },
     ];
-    bayLightSpecs.forEach((spec, idx) => {
+    fixtureSpecs.forEach((spec, idx) => {
       const dir = spec.target.subtract(spec.pos).normalize();
 
       const housing = MeshBuilder.CreateCylinder(`hangarLampHousing_${idx}`, { diameter: 2.8, height: 3.4 }, scene);
@@ -90,19 +90,21 @@ export class HangarBay {
       bulb.material = bulbMat;
       this.meshes.push(bulb);
 
-      const spot = new SpotLight(
-        `hangarSpotLight_${idx}`,
-        spec.pos.add(dir.scale(2)),
-        dir,
-        spec.angle,
-        1.5,
-        scene
-      );
-      spot.falloffType = Light.FALLOFF_STANDARD;
-      spot.diffuse = new Color3(0.98, 0.96, 0.92);
-      spot.range = 140;
-      spot.intensity = spec.intensity;
-      this.bayLights.push(spot);
+      if (spec.hasSpot) {
+        const spot = new SpotLight(
+          `hangarSpotLight_${idx}`,
+          spec.pos.add(dir.scale(2)),
+          dir,
+          spec.angle,
+          1.5,
+          scene
+        );
+        spot.falloffType = Light.FALLOFF_STANDARD;
+        spot.diffuse = new Color3(0.98, 0.96, 0.92);
+        spot.range = 140;
+        spot.intensity = spec.intensity;
+        this.bayLights.push(spot);
+      }
     });
 
     // Retractable shoulder-level gantry bridges flanking the Jaeger
@@ -129,6 +131,7 @@ export class HangarBay {
       klaxon.diffuse = new Color3(1.0, 0.14, 0.08);
       klaxon.range = 65;
       klaxon.intensity = 0;
+      klaxon.setEnabled(false);
       this.klaxonLights.push(klaxon);
 
       return arm;
@@ -137,12 +140,13 @@ export class HangarBay {
     this.gantryLeft = makeGantry("hangarGantryLeft", -19, -1);
     this.gantryRight = makeGantry("hangarGantryRight", 19, 1);
 
-    // Reactor ignition warm orange point light just in front of chest turbine
+    // Reactor ignition warm orange point light just in front of chest turbine (disabled until Ignition)
     const reactorLight = new PointLight("hangarReactorLight", new Vector3(0, 62, -14), scene);
     reactorLight.falloffType = Light.FALLOFF_STANDARD;
     reactorLight.diffuse = new Color3(1.0, 0.52, 0.14);
     reactorLight.range = 65;
     reactorLight.intensity = 0;
+    reactorLight.setEnabled(false);
     this.reactorLight = reactorLight;
 
     for (const m of this.meshes) {
@@ -155,10 +159,19 @@ export class HangarBay {
       this.gantryLeft.position.x = -19;
       this.gantryRight.position.x = 19;
       this.klaxonMat.emissiveColor.set(0.12, 0.01, 0.01);
-      for (const l of this.klaxonLights) l.intensity = 0;
+      for (const l of this.klaxonLights) {
+        l.intensity = 0;
+        if (l.isEnabled()) l.setEnabled(false);
+      }
       this.reactorLight.intensity = 0;
+      if (this.reactorLight.isEnabled()) this.reactorLight.setEnabled(false);
       return;
     }
+
+    for (const l of this.klaxonLights) {
+      if (!l.isEnabled()) l.setEnabled(true);
+    }
+    if (!this.reactorLight.isEnabled()) this.reactorLight.setEnabled(true);
 
     // Retract gantry bridges smoothly between t=0.06 and t=0.34
     const retractT = Math.max(0, Math.min(1, (ignitionProgress - 0.06) / 0.28));

@@ -287,11 +287,12 @@ button.active {
   pointer-events: auto;
 }
 .mob-switch {
-  width: 52px;
-  height: 44px;
-  border-radius: 22px;
-  font-size: 10px;
-  letter-spacing: 0.03em;
+  width: 68px;
+  height: 40px;
+  border-radius: 20px;
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 .mob-primary {
   width: 68px;

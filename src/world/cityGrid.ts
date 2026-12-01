@@ -81,6 +81,7 @@ export class CityGridManager {
       m.freezeWorldMatrix();
     }
     for (const mat of this.materials) {
+      if ("maxSimultaneousLights" in mat) (mat as StandardMaterial).maxSimultaneousLights = 3;
       if (mat !== this.beaconMaterial && mat !== this.waterMaterial) {
         mat.freeze();
       }
@@ -225,11 +226,12 @@ export class CityGridManager {
     stripeMat.diffuseColor = new Color3(1.0, 0.74, 0.55);
     stripeMat.emissiveColor = new Color3(0.16, 0.13, 0.095);
     stripeMat.specularColor = Color3.Black();
-    stripeMat.zOffset = -4;
+    stripeMat.zOffset = -8;
+    stripeMat.zOffsetUnits = -8;
     stripeBase.material = stripeMat;
     this.track(stripeBase, stripeMat);
 
-    const edgeBase = MeshBuilder.CreateGround("roadEdgeStripeBase", { width: 0.36, height: layout.cellSize, subdivisions: 1 }, scene);
+    const edgeBase = MeshBuilder.CreateGround("roadEdgeStripeBase", { width: 0.55, height: layout.cellSize, subdivisions: 1 }, scene);
     edgeBase.material = stripeMat;
     this.meshes.push(edgeBase);
 
@@ -288,11 +290,11 @@ export class CityGridManager {
         if (isNsCorridor) {
           for (const zOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
             for (const xOff of [-0.45, 0.45]) {
-              pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.05, cz + zOff, qIdentity);
+              pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.12, cz + zOff, qIdentity);
             }
           }
           for (const side of [-laneEdgeOffset, laneEdgeOffset]) {
-            pushMat(edgeMatrices, cx + side, SEAWALL_DECK_Y + 0.05, cz, qIdentity);
+            pushMat(edgeMatrices, cx + side, SEAWALL_DECK_Y + 0.12, cz, qIdentity);
           }
           if (r % 2 === 1) {
             for (const side of [-1, 1]) {
@@ -304,11 +306,11 @@ export class CityGridManager {
         } else if (isEwCorridor) {
           for (const xOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
             for (const zOff of [-0.45, 0.45]) {
-              pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.05, cz + zOff, qRot90);
+              pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.12, cz + zOff, qRot90);
             }
           }
           for (const side of [-laneEdgeOffset, laneEdgeOffset]) {
-            pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.05, cz + side, qRot90);
+            pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.12, cz + side, qRot90);
           }
           if (c % 2 === 1) {
             for (const side of [-1, 1]) {
@@ -323,10 +325,10 @@ export class CityGridManager {
           if (armCount === 4) {
             const cbOff = halfCell - 4.5;
             for (let bar = -14; bar <= 14; bar += 5.6) {
-              pushMat(crosswalkMatrices, cx + bar, SEAWALL_DECK_Y + 0.05, cz + cbOff, qRot90);
-              pushMat(crosswalkMatrices, cx + bar, SEAWALL_DECK_Y + 0.05, cz - cbOff, qRot90);
-              pushMat(crosswalkMatrices, cx + cbOff, SEAWALL_DECK_Y + 0.05, cz + bar, qIdentity);
-              pushMat(crosswalkMatrices, cx - cbOff, SEAWALL_DECK_Y + 0.05, cz + bar, qIdentity);
+              pushMat(crosswalkMatrices, cx + bar, SEAWALL_DECK_Y + 0.12, cz + cbOff, qRot90);
+              pushMat(crosswalkMatrices, cx + bar, SEAWALL_DECK_Y + 0.12, cz - cbOff, qRot90);
+              pushMat(crosswalkMatrices, cx + cbOff, SEAWALL_DECK_Y + 0.12, cz + bar, qIdentity);
+              pushMat(crosswalkMatrices, cx - cbOff, SEAWALL_DECK_Y + 0.12, cz + bar, qIdentity);
             }
           }
           // Continue dotted centerline along the through-road & outer curb along the closed side of T-junctions
@@ -334,20 +336,20 @@ export class CityGridManager {
             if (roadN && roadS) {
               for (const zOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
                 for (const xOff of [-0.45, 0.45]) {
-                  pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.05, cz + zOff, qIdentity);
+                  pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.12, cz + zOff, qIdentity);
                 }
               }
             } else if (roadW && roadE) {
               for (const xOff of [-halfCell * 0.5, 0, halfCell * 0.5]) {
                 for (const zOff of [-0.45, 0.45]) {
-                  pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.05, cz + zOff, qRot90);
+                  pushMat(yellowMatrices, cx + xOff, SEAWALL_DECK_Y + 0.12, cz + zOff, qRot90);
                 }
               }
             }
-            if (!roadS) pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.05, cz + laneEdgeOffset, qRot90);
-            if (!roadN) pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.05, cz - laneEdgeOffset, qRot90);
-            if (!roadE) pushMat(edgeMatrices, cx + laneEdgeOffset, SEAWALL_DECK_Y + 0.05, cz, qIdentity);
-            if (!roadW) pushMat(edgeMatrices, cx - laneEdgeOffset, SEAWALL_DECK_Y + 0.05, cz, qIdentity);
+            if (!roadS) pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.12, cz + laneEdgeOffset, qRot90);
+            if (!roadN) pushMat(edgeMatrices, cx, SEAWALL_DECK_Y + 0.12, cz - laneEdgeOffset, qRot90);
+            if (!roadE) pushMat(edgeMatrices, cx + laneEdgeOffset, SEAWALL_DECK_Y + 0.12, cz, qIdentity);
+            if (!roadW) pushMat(edgeMatrices, cx - laneEdgeOffset, SEAWALL_DECK_Y + 0.12, cz, qIdentity);
           }
         }
       }
@@ -451,7 +453,7 @@ export class CityGridManager {
 
   private createWaterNormalTexture(scene: Scene): DynamicTexture {
     const size = 256;
-    const tex = new DynamicTexture("harborWaveNormal", size, scene, false);
+    const tex = new DynamicTexture("harborWaveNormal", size, scene, true);
     const ctx = tex.getContext();
     const img = ctx.getImageData(0, 0, size, size);
     const d = img.data;
@@ -479,7 +481,7 @@ export class CityGridManager {
 
   private createRoadMarkingTexture(scene: Scene): DynamicTexture {
     const size = 128;
-    const tex = new DynamicTexture("roadMarkingPaintTex", size, scene, false);
+    const tex = new DynamicTexture("roadMarkingPaintTex", size, scene, true);
     const ctx = tex.getContext();
     const img = ctx.getImageData(0, 0, size, size);
     let seed = 6731;
@@ -512,8 +514,8 @@ export class CityGridManager {
     bumpTex: DynamicTexture;
   } {
     const size = 256;
-    const albedoTex = new DynamicTexture("roadAsphaltAlbedo", size, scene, false);
-    const bumpTex = new DynamicTexture("roadWetBump", size, scene, false);
+    const albedoTex = new DynamicTexture("roadAsphaltAlbedo", size, scene, true);
+    const bumpTex = new DynamicTexture("roadWetBump", size, scene, true);
     const aCtx = albedoTex.getContext();
     const bCtx = bumpTex.getContext();
     const aImg = aCtx.getImageData(0, 0, size, size);
@@ -563,8 +565,8 @@ export class CityGridManager {
     vScale: number
   ): { albedoTex: DynamicTexture; bumpTex: DynamicTexture } {
     const size = 256;
-    const albedoTex = new DynamicTexture(`concreteAlbedo_${uScale}`, size, scene, false);
-    const bumpTex = new DynamicTexture(`concreteBump_${uScale}`, size, scene, false);
+    const albedoTex = new DynamicTexture(`concreteAlbedo_${uScale}`, size, scene, true);
+    const bumpTex = new DynamicTexture(`concreteBump_${uScale}`, size, scene, true);
     const aCtx = albedoTex.getContext();
     const bCtx = bumpTex.getContext();
     const aImg = aCtx.getImageData(0, 0, size, size);

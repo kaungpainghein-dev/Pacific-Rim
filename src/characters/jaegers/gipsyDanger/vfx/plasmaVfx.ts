@@ -322,6 +322,21 @@ export class PlasmaVfx {
   }
 
   public update(deltaTime: number, plasmaWeight: number, chargeLevel: number): void {
+    const isOpen = plasmaWeight > 0.05;
+    const isBeaming = this.beamTimer > 0;
+    if (!isOpen && !isBeaming) {
+      if (this.barrelTopGlow.isEnabled()) {
+        this.barrelTopGlow.setEnabled(false);
+        this.coreOrb.setEnabled(false);
+        this.coreHalo.setEnabled(false);
+        this.barrelRimCircle.setEnabled(false);
+        this.innerRing.setEnabled(false);
+        for (const bolt of this.handBolts) bolt.setEnabled(false);
+        for (const vent of this.forearmVents) vent.setEnabled(false);
+      }
+      return;
+    }
+
     if (!this.getMuzzleWorldRay(this.tmpPos, this.tmpDir)) return;
 
     this.spinAngle = (this.spinAngle + deltaTime * (4.0 + chargeLevel * 20.0)) % (Math.PI * 2);
@@ -345,8 +360,6 @@ export class PlasmaVfx {
     }
 
     // Barrel top & rim circle always glow beam color whenever the barrel is open
-    const isOpen = plasmaWeight > 0.05;
-    const isBeaming = this.beamTimer > 0;
     this.barrelTopGlow.setEnabled(isOpen);
     this.coreOrb.setEnabled(isOpen);
     this.coreHalo.setEnabled(isOpen);

@@ -461,7 +461,7 @@ export class GameArenaScreen implements IGameScreen {
 
     const glow = new GlowLayer("plasmaGlow", this.scene, {
       mainTextureFixedSize: 128,
-      blurKernelSize: 12,
+      blurKernelSize: 6,
     });
     glow.intensity = 1.15;
     glow.setExcludedByDefault(true);
@@ -567,7 +567,7 @@ export class GameArenaScreen implements IGameScreen {
         document.body.classList.add("cinematic-intro");
         for (const m of player.meshes) {
           const mat = m.material as { maxSimultaneousLights?: number } | null;
-          if (mat && "maxSimultaneousLights" in mat) mat.maxSimultaneousLights = 6;
+          if (mat && "maxSimultaneousLights" in mat) mat.maxSimultaneousLights = 4;
         }
       } else {
         player.position.set(0, 0, 12);

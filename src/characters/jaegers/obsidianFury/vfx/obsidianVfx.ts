@@ -298,13 +298,13 @@ export class ObsidianVfx {
       const targetY = centerY + spec.dropM;
       const targetZ = centerZ + fwdZ * 185 + rightZ * spec.sideM;
 
-      const dir = new Vector3(targetX - muzzle.x, targetY - muzzle.y, targetZ - muzzle.z).normalize();
+      this.tmpDir.set(targetX - muzzle.x, targetY - muzzle.y, targetZ - muzzle.z).normalize();
 
       // Offset half a cylinder forward so exhaust tail sits inside the tube and nose clears the socket
-      m.body.position.copyFrom(muzzle).addInPlaceFromFloats(dir.x * 1.8, dir.y * 1.8, dir.z * 1.8);
+      m.body.position.copyFrom(muzzle).addInPlaceFromFloats(this.tmpDir.x * 1.8, this.tmpDir.y * 1.8, this.tmpDir.z * 1.8);
 
-      m.velocity.copyFrom(dir).scaleInPlace(MISSILE_SPEED);
-      Quaternion.FromUnitVectorsToRef(Vector3.Up(), dir, this.tmpQuat);
+      m.velocity.copyFrom(this.tmpDir).scaleInPlace(MISSILE_SPEED);
+      Quaternion.FromUnitVectorsToRef(Vector3.Up(), this.tmpDir, this.tmpQuat);
       if (!m.body.rotationQuaternion) m.body.rotationQuaternion = new Quaternion();
       m.body.rotationQuaternion.copyFrom(this.tmpQuat);
 

@@ -155,6 +155,7 @@ export class TrafficManager {
     this.headlightMesh.freezeWorldMatrix();
     this.taillightMesh.freezeWorldMatrix();
     for (const mat of this.materials) {
+      if ("maxSimultaneousLights" in mat) (mat as StandardMaterial).maxSimultaneousLights = 3;
       mat.freeze();
     }
   }

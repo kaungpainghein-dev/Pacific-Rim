@@ -199,6 +199,9 @@ export class SkylineManager {
     this.highRise.freezeWorldMatrix();
     this.rooftopMesh.freezeWorldMatrix();
     this.rubbleMesh.freezeWorldMatrix();
+    this.material.maxSimultaneousLights = 3;
+    this.rooftopMaterial.maxSimultaneousLights = 3;
+    this.rubbleMaterial.maxSimultaneousLights = 3;
     this.material.freeze();
     this.rooftopMaterial.freeze();
     this.rubbleMaterial.freeze();
@@ -562,7 +565,6 @@ export class SkylineManager {
     for (const arch of touched) {
       const mesh = meshMap[arch];
       mesh.thinInstanceBufferUpdated("matrix");
-      mesh.thinInstanceRefreshBoundingInfo(true);
     }
   }
 
