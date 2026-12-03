@@ -1,5 +1,7 @@
 import type { ObsidianFuryRig } from "../rig";
 
+export const WALK_SPEED = 2.25;
+
 function evaluateLeg(p: number, stairFactor: number, ampScale: number) {
   const angle = ((p % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 
@@ -49,7 +51,7 @@ export function evaluateWalk(
   stairFactor: number = 0,
   ampScale: number = 1
 ): number {
-  const walkSpeed = 1.65 - stairFactor * 0.30;
+  const walkSpeed = WALK_SPEED - stairFactor * 0.35;
   const phase = t * walkSpeed;
   const sinPhase = Math.sin(phase);
 

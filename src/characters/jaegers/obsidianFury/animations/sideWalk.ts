@@ -1,6 +1,6 @@
 import type { ObsidianFuryRig } from "../rig";
 
-export const SIDEWALK_CYCLE_HZ = 1.05; // ~0.95s per full Lead-step + Pelvis/Follow-land cycle
+export const SIDEWALK_CYCLE_HZ = 1.35; // ~0.74s per full Lead-step + Pelvis/Follow-land cycle
 
 function smoothstep(t: number): number {
   const c = Math.max(0, Math.min(1, t));

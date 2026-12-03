@@ -1,10 +1,10 @@
 import type { ObsidianFuryRig } from "../rig";
 
-export const DODGE_DURATION = 1.15;
+export const DODGE_DURATION = 0.85;
 const DODGE_PLANT_AT = 0.20;
 const DODGE_TRAVEL_END = 0.80;
 const DODGE_SURGE_WINDOW = DODGE_TRAVEL_END - DODGE_PLANT_AT;
-const DODGE_PEAK_SPEED = 64.0;
+const DODGE_PEAK_SPEED = 86.0;
 
 const DODGE_SLIP_HOLD_START = 0.20;
 const DODGE_SLIP_HOLD_END = 0.74;

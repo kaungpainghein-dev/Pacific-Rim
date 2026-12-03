@@ -1,23 +1,23 @@
 import type { GipsyDangerRig } from "../rig";
 
 // ── Dodge Tuning Constants ───────────────────────────────────────────────────
-export const DODGE_DURATION = 1.35;          // Total dodge cycle duration (seconds)
+export const DODGE_DURATION = 0.95;          // Total dodge cycle duration (seconds)
 const DODGE_PLANT_AT = 0.36;                 // Normalized time when lead foot plants & lateral surge begins
 const DODGE_TRAVEL_END = 0.82;               // Normalized time when lateral surge stops & trail foot lands
 const DODGE_SURGE_WINDOW = DODGE_TRAVEL_END - DODGE_PLANT_AT;
-const DODGE_PEAK_SPEED = 46.0;               // Peak lateral speed (m/s) -> ~18.2m total dodge distance
+const DODGE_PEAK_SPEED = 65.0;               // Peak lateral speed (m/s) -> ~18.1m total dodge distance
 
 const DODGE_SLIP_HOLD_START = 0.30;          // Upper-body twist fully reached
 const DODGE_SLIP_HOLD_END = 0.72;            // Upper-body twist begins squaring back
-const DODGE_PELVIS_DIP = -0.22;              // Hip vertical drop to keep wide boots flush on deck
+const DODGE_PELVIS_DIP = -0.18;              // Hip vertical drop matched to athletic stance knee bend
 const DODGE_TORSO_LEAN_ROLL = 0.09;          // Subtle lateral body lean into the sidestep
 const DODGE_HEAD_COUNTER_ROLL = 0.52;        // Conn-Pod counter-roll keeping head locked forward
 
-const DODGE_LEAD_FLARE = 0.44;               // Outward leg reach (rad, ~25 deg) matching ~18m foot pin
+const DODGE_LEAD_FLARE = 0.34;               // Outward leg reach (rad, ~19.5 deg) keeping planted boot grounded
 const DODGE_STEP_HIP_LIFT = 0.24;            // Thigh swing lift during Beat 1 & Beat 2 steps
 const DODGE_STEP_KNEE_FLEX = 0.44;           // Knee bend clearance during Beat 1 & Beat 2 steps
-const DODGE_BASE_STANCE_HIP = -0.06;         // Slight athletic hip flex while holding edge-slip
-const DODGE_BASE_STANCE_KNEE = 0.16;         // Slight athletic knee flex while holding edge-slip
+const DODGE_BASE_STANCE_HIP = -0.26;         // Athletic hip flex absorbing DODGE_PELVIS_DIP without sinking boots
+const DODGE_BASE_STANCE_KNEE = 0.51;         // Matching knee flex keeping planted soles flush on deck
 const DODGE_STANCE_RAIL_ROLL = 0.06;         // Minimum hip abduction keeping boots apart
 
 const smoothstep = (x: number): number => {
@@ -107,13 +107,19 @@ export function evaluateDodge(
   const lOutFlare = !isRight ? leadFlare : 0;
   const rOutFlare = isRight ? leadFlare : 0;
 
-  const lUpPitch = -lLift * DODGE_STEP_HIP_LIFT + DODGE_BASE_STANCE_HIP * slipCurve;
-  const lKneePitch = lLift * DODGE_STEP_KNEE_FLEX + DODGE_BASE_STANCE_KNEE * slipCurve;
-  const lFootPitch = -(lUpPitch + lKneePitch) * 0.90;
+  // Quadratic flare relief straightens the abducted lead leg to meet the deck, then bends smoothly as stance closes
+  const lFlareFrac = lOutFlare / DODGE_LEAD_FLARE;
+  const rFlareFrac = rOutFlare / DODGE_LEAD_FLARE;
+  const lStanceScale = slipCurve * (1 - 0.82 * lFlareFrac * lFlareFrac);
+  const rStanceScale = slipCurve * (1 - 0.82 * rFlareFrac * rFlareFrac);
 
-  const rUpPitch = -rLift * DODGE_STEP_HIP_LIFT + DODGE_BASE_STANCE_HIP * slipCurve;
-  const rKneePitch = rLift * DODGE_STEP_KNEE_FLEX + DODGE_BASE_STANCE_KNEE * slipCurve;
-  const rFootPitch = -(rUpPitch + rKneePitch) * 0.90;
+  const lUpPitch = -lLift * DODGE_STEP_HIP_LIFT + DODGE_BASE_STANCE_HIP * lStanceScale;
+  const lKneePitch = lLift * DODGE_STEP_KNEE_FLEX + DODGE_BASE_STANCE_KNEE * lStanceScale;
+  const lFootPitch = -(lUpPitch + lKneePitch) * 0.94;
+
+  const rUpPitch = -rLift * DODGE_STEP_HIP_LIFT + DODGE_BASE_STANCE_HIP * rStanceScale;
+  const rKneePitch = rLift * DODGE_STEP_KNEE_FLEX + DODGE_BASE_STANCE_KNEE * rStanceScale;
+  const rFootPitch = -(rUpPitch + rKneePitch) * 0.94;
 
   rig.rotateBoneAdditive(rig.bones.lUpLeg, lUpPitch, -lLift * 0.14, -DODGE_STANCE_RAIL_ROLL - lOutFlare);
   rig.rotateBoneAdditive(rig.bones.lKnee, lKneePitch, 0, 0);

@@ -1,7 +1,7 @@
 import { Scalar } from "@babylonjs/core/Maths/math.scalar";
 import type { ObsidianFuryRig } from "../rig";
 
-export const SWORD_COMBO_DURATION = 3.10; // Heavy 7,000-ton 2-hit combo with full-body charge & relax
+export const SWORD_COMBO_DURATION = 2.60; // Weighted 2-hit Fire-Saw combo matching Gipsy punch pace
 
 export interface ISwordComboResult {
   hit1Triggered: boolean;

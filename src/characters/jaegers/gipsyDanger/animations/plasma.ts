@@ -1,8 +1,8 @@
 import type { GipsyDangerRig } from "../rig";
 import { evaluateGuard } from "./guard";
 
-export const PLASMA_TRANSFORM_DURATION = 0.85; // Seconds for 360 hand spin, retraction, & barrel lock
-export const PLASMA_SHOT_DURATION = 1.65;      // Seconds for charge aim, beam burst recoil, & relaxed settle
+export const PLASMA_TRANSFORM_DURATION = 0.55; // Seconds for 360 hand spin, retraction, & barrel lock
+export const PLASMA_SHOT_DURATION = 1.15;      // Seconds for charge aim, beam burst recoil, & relaxed settle
 export const PLASMA_BEAM_FIRE_PROGRESS = 0.42; // Normalized shot progress when Plasma Beam releases
 
 // Aligns R PlasmaCaster_056 (parented to R ForeArm_028) coaxially with R Hand_030 palm center.

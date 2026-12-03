@@ -1,6 +1,6 @@
 import type { ObsidianFuryRig } from "../rig";
 
-const RUN_SPEED = 3.55; // ~1.77s full 2-step heavy sprint stride matching Gipsy Danger
+export const RUN_SPEED = 4.20; // ~1.50s full 2-step heavy sprint stride matching 48 m/s dash
 
 /**
  * Evaluates a single Obsidian Fury leg across one sprint cycle [0, 2*PI):

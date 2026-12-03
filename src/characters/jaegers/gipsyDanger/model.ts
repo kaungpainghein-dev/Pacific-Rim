@@ -330,7 +330,7 @@ export class GipsyDanger implements ICharacter {
     if (lockFacingYaw !== undefined) {
       const rootYaw = this.meshes[0].rotation.y;
       const yawDiff = Math.atan2(Math.sin(lockFacingYaw - rootYaw), Math.cos(lockFacingYaw - rootYaw));
-      this.meshes[0].rotation.y += yawDiff * Math.min(1, deltaTime * 9.0);
+      this.meshes[0].rotation.y += yawDiff * Math.min(1, deltaTime * 12.0);
 
       const dir = this.tmpMoveDir.copyFrom(moveDir).normalize();
       const fwdDot = dir.x * (-Math.sin(lockFacingYaw)) + dir.z * (-Math.cos(lockFacingYaw));
@@ -355,7 +355,7 @@ export class GipsyDanger implements ICharacter {
       }
 
       const moveScale = isForwardSprint ? 1 : this.animator.getSideWalkMoveFactor();
-      const baseSpeed = isForwardSprint ? 34.0 : this.animator.isRunMode ? 26.5 : 18.5;
+      const baseSpeed = isForwardSprint ? 48.0 : this.animator.isRunMode ? 34.0 : 24.0;
       const newX = this.meshes[0].position.x + dir.x * baseSpeed * moveScale * deltaTime;
       const newZ = this.meshes[0].position.z + dir.z * baseSpeed * moveScale * deltaTime;
       const elevation = getElevation(newX, newZ, this.meshes[0].position.y);
@@ -375,11 +375,11 @@ export class GipsyDanger implements ICharacter {
     const rootYaw = this.meshes[0].rotation.y;
     const diff = Math.atan2(Math.sin(targetYaw - rootYaw), Math.cos(targetYaw - rootYaw));
 
-    // When already walking/running, allow dynamic curving (up to ~70° / 1.2 rad) without halting translation.
-    // Hard pivot stomp triggers on sharp turns (> 70°) or when starting/pivoting from a stop (> 20°).
+    // When already walking/running, allow dynamic curving (up to ~83° / 1.45 rad) without halting translation.
+    // Hard pivot stomp triggers on sharp turns (> 83°) or when starting/pivoting from a stop (> 49°).
     const moveMode: CharacterMode = this.animator.isRunMode ? "run" : "walk";
     const isMoving = this.animator.mode === "walk" || this.animator.mode === "run";
-    const turnThreshold = isMoving ? 1.2 : 0.35;
+    const turnThreshold = isMoving ? 1.45 : 0.85;
 
     if (Math.abs(diff) > turnThreshold) {
       // 180° reversal bias: if nearly opposite (~PI), consistently turn Clockwise (+1) so right leg lifts first
@@ -388,7 +388,7 @@ export class GipsyDanger implements ICharacter {
       if (this.animator.mode !== "turn") {
         this.animator.mode = "turn";
       }
-      const rootTurnRate = 1.85 * getTurnRootFactor(this.animator.turnTime);
+      const rootTurnRate = 3.50 * getTurnRootFactor(this.animator.turnTime);
       this.meshes[0].rotation.y += dirSign * Math.min(rootTurnRate * deltaTime, Math.abs(diff));
 
       const elevation = getElevation(this.meshes[0].position.x, this.meshes[0].position.z, this.meshes[0].position.y);
@@ -398,13 +398,13 @@ export class GipsyDanger implements ICharacter {
     }
 
     // 3. Aligned or active curving: Walk or Run forward and smoothly steer heading toward target
-    const steerSpeed = isMoving ? 3.2 : 6.0;
+    const steerSpeed = isMoving ? 5.8 : 9.5;
     this.meshes[0].rotation.y += Math.sign(diff) * Math.min(Math.abs(diff), deltaTime * steerSpeed);
     if (this.animator.mode !== moveMode) {
       this.animator.mode = moveMode;
     }
 
-    const speed = moveMode === "run" ? 34.0 : 19.5;
+    const speed = moveMode === "run" ? 48.0 : 27.0;
     const yaw = this.meshes[0].rotation.y;
     const forwardX = -Math.sin(yaw);
     const forwardZ = -Math.cos(yaw);

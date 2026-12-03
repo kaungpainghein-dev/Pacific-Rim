@@ -33,9 +33,9 @@ const ACTION_COST: Record<BotAction, number> = {
 
 const ACTION_COOLDOWN: Record<BotAction, number> = {
   rocket: 7.0,
-  slash: 2.6,
-  dodge: 3.5,
-  guard: 2.4,
+  slash: 1.8,
+  dodge: 2.8,
+  guard: 1.8,
 };
 
 /**
@@ -180,8 +180,8 @@ export class JaegerBotController {
 
     if (attackJustStarted && playerRangedArmed && this.state === "chase") {
       this.checkIncomingRangedShot(player);
-      // Optional single mid-charge re-check (~0.30s into charge) to catch late mouse sweeps
-      this.shotMidCheckTimer = 0.30;
+      // Optional single mid-charge re-check (~0.20s into charge) to catch late mouse sweeps
+      this.shotMidCheckTimer = 0.20;
     }
 
     // Reactive melee guard: roll once per incoming melee swing as soon as bot can raise guard
@@ -198,7 +198,7 @@ export class JaegerBotController {
       if (this.canUseAction("guard", 1.0) && Math.random() < 0.72) {
         this.disarmRangedIfOpen();
         this.spendAction("guard");
-        this.guardHoldTimer = 1.35 + Math.random() * 0.25;
+        this.guardHoldTimer = 0.90 + Math.random() * 0.25;
         this.bot.setGuard?.(true);
       }
     }
@@ -310,7 +310,7 @@ export class JaegerBotController {
     // Complete armed rocket telegraph once pod/caster animation finishes opening
     if (this.pendingRocketFire) {
       this.rocketArmTimer += deltaTime;
-      const podReady = this.bot.isMissileMode ? this.rocketArmTimer >= 0.60 : this.bot.isPlasmaMode ? this.rocketArmTimer >= 0.90 : false;
+      const podReady = this.bot.isMissileMode ? this.rocketArmTimer >= 0.40 : this.bot.isPlasmaMode ? this.rocketArmTimer >= 0.58 : false;
       if (podReady && !this.bot.isAttacking && !this.bot.isDodging) {
         this.pendingRocketFire = false;
         this.rocketArmTimer = 0;
@@ -350,8 +350,8 @@ export class JaegerBotController {
         if (guardReady && Math.random() < blockChance) {
           this.disarmRangedIfOpen();
           this.spendAction("guard");
-          this.guardHoldTimer = 0.55 + Math.random() * 0.30;
-          this.closeMixupTimer = 0.90;
+          this.guardHoldTimer = 0.40 + Math.random() * 0.20;
+          this.closeMixupTimer = 0.65;
           this.bot.setGuard?.(true);
           this.bot.move(Vector3.Zero(), deltaTime, undefined, getGroundElevation);
           return;
@@ -359,12 +359,12 @@ export class JaegerBotController {
         if (slashReady) {
           this.disarmRangedIfOpen();
           this.spendAction("slash");
-          this.closeMixupTimer = 0.50;
+          this.closeMixupTimer = 0.40;
           this.bot.triggerAttack();
           this.bot.move(Vector3.Zero(), deltaTime, undefined, getGroundElevation);
           return;
         }
-        this.closeMixupTimer = 0.45;
+        this.closeMixupTimer = 0.35;
       }
     }
 

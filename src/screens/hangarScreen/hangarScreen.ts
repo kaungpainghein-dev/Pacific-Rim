@@ -8,6 +8,7 @@ import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
+import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration";
 import type { Material } from "@babylonjs/core/Materials/material";
 
 import { CharacterManager, type CharacterId } from "../../characters/characterManager";
@@ -48,7 +49,8 @@ export class HangarScreen implements IGameScreen {
   private bay!: HangarBay;
   private glowLayer: GlowLayer | null = null;
   private ambientLight!: HemisphericLight;
-  private faceKeyLight!: DirectionalLight;
+  private jaegerKeyLight!: DirectionalLight;
+  private jaegerRimLight!: DirectionalLight;
   private baseEmissives = new Map<Material, Color3>();
   private fanNode: TransformNode | null = null;
   private activeCharId: CharacterId = "gipsy";
@@ -71,9 +73,10 @@ export class HangarScreen implements IGameScreen {
 
     this.scene = new Scene(this.engine);
     this.scene.clearColor = new Color4(0.010, 0.014, 0.022, 1.0);
-    this.scene.imageProcessingConfiguration.toneMappingEnabled = false;
-    this.scene.imageProcessingConfiguration.contrast = 1.15;
-    this.scene.imageProcessingConfiguration.exposure = 1.0;
+    this.scene.imageProcessingConfiguration.toneMappingEnabled = true;
+    this.scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    this.scene.imageProcessingConfiguration.contrast = 1.05;
+    this.scene.imageProcessingConfiguration.exposure = 1.28;
 
     this.characterManager = new CharacterManager(this.scene);
   }
@@ -154,18 +157,23 @@ export class HangarScreen implements IGameScreen {
 
   private initLighting(): void {
     this.scene.createDefaultEnvironment({ createSkybox: false, createGround: false });
-    this.scene.environmentIntensity = 0.45;
+    this.scene.environmentIntensity = 1.35;
 
     this.ambientLight = new HemisphericLight("hangarAmbient", new Vector3(0, 1, 0), this.scene);
-    this.ambientLight.intensity = 0.55;
-    this.ambientLight.diffuse = new Color3(0.68, 0.70, 0.73);
-    this.ambientLight.groundColor = new Color3(0.12, 0.12, 0.13);
+    this.ambientLight.intensity = 0.35;
+    this.ambientLight.diffuse = new Color3(0.72, 0.78, 0.88);
+    this.ambientLight.groundColor = new Color3(0.12, 0.14, 0.18);
 
-    // Front face/chest key light scoped exclusively to Jaeger meshes (4 active lights total in Standby)
-    this.faceKeyLight = new DirectionalLight("hangarFaceKey", new Vector3(0, -0.28, 1.0).normalize(), this.scene);
-    this.faceKeyLight.intensity = 1.45;
-    this.faceKeyLight.diffuse = new Color3(0.96, 0.96, 0.95);
-    this.faceKeyLight.setEnabled(false);
+    // Decoupled exterior armor lights scoped exclusively to the Jaeger (0 room bleed, 3 lights total in Standby)
+    this.jaegerKeyLight = new DirectionalLight("hangarJaegerKey", new Vector3(0.28, -0.26, 0.92).normalize(), this.scene);
+    this.jaegerKeyLight.intensity = 3.20;
+    this.jaegerKeyLight.diffuse = new Color3(1.0, 0.98, 0.94);
+    this.jaegerKeyLight.setEnabled(false);
+
+    this.jaegerRimLight = new DirectionalLight("hangarJaegerRim", new Vector3(-0.65, -0.20, -0.73).normalize(), this.scene);
+    this.jaegerRimLight.intensity = 2.20;
+    this.jaegerRimLight.diffuse = new Color3(0.38, 0.72, 1.0);
+    this.jaegerRimLight.setEnabled(false);
 
     this.glowLayer = new GlowLayer("hangarGlow", this.scene, {
       mainTextureFixedSize: 128,
@@ -293,9 +301,12 @@ export class HangarScreen implements IGameScreen {
       }
     });
 
-    // Disable faceKeyLight while swapping so an empty includedOnlyMeshes list never lights the whole hangar bay
-    this.faceKeyLight.setEnabled(false);
-    this.faceKeyLight.includedOnlyMeshes = [];
+    // Keep scoped Jaeger lights disabled while swapping so an empty includedOnlyMeshes never lights the bay
+    this.jaegerKeyLight.setEnabled(false);
+    this.jaegerKeyLight.includedOnlyMeshes = [];
+    this.jaegerRimLight.setEnabled(false);
+    this.jaegerRimLight.includedOnlyMeshes = [];
+    this.bay.setExcludedJaegerMeshes([]);
 
     try {
       this.baseEmissives.clear();
@@ -306,15 +317,31 @@ export class HangarScreen implements IGameScreen {
       player.rotation.y = 0;
       player.update(0);
       this.fanNode = this.scene.getTransformNodeByName("Fan_05") ?? this.scene.getBoneByName("Fan_05")?.getTransformNode() ?? null;
-      this.faceKeyLight.includedOnlyMeshes = [...player.meshes];
-      this.faceKeyLight.setEnabled(player.meshes.length > 0);
+      const jaegerMeshes = [...player.meshes];
+      this.jaegerKeyLight.includedOnlyMeshes = jaegerMeshes;
+      this.jaegerKeyLight.setEnabled(jaegerMeshes.length > 0);
+      this.jaegerRimLight.includedOnlyMeshes = jaegerMeshes;
+      this.jaegerRimLight.setEnabled(jaegerMeshes.length > 0);
+      this.bay.setExcludedJaegerMeshes(jaegerMeshes);
       this.resetCamera();
 
-      // Snapshot original emissives so Standby dims the Jaeger dark and Ignition blazes back on
+      // Snapshot original emissives so Standby keeps reactor/eyes off until Ignition
       for (const m of player.meshes) {
-        const mat = m.material as (Material & { emissiveColor?: Color3; maxSimultaneousLights?: number }) | null;
+        const mat = m.material as (Material & {
+          emissiveColor?: Color3;
+          maxSimultaneousLights?: number;
+          environmentIntensity?: number;
+          directIntensity?: number;
+          metallic?: number | null;
+        }) | null;
         if (mat) {
           if ("maxSimultaneousLights" in mat) mat.maxSimultaneousLights = 4;
+          if ("environmentIntensity" in mat) mat.environmentIntensity = 1.15;
+          if ("directIntensity" in mat) mat.directIntensity = 1.35;
+          // Gipsy's glTF Material.001 defaults metallic=1.0 (0% diffuse); cap at 0.50 so key light illuminates painted armor
+          if ("metallic" in mat && (mat.metallic === null || mat.metallic === undefined || mat.metallic > 0.50)) {
+            mat.metallic = 0.50;
+          }
           if (!this.baseEmissives.has(mat) && mat.emissiveColor) {
             this.baseEmissives.set(mat, mat.emissiveColor.clone());
           }
@@ -346,7 +373,7 @@ export class HangarScreen implements IGameScreen {
       this.glowLayer.intensity = Math.max(0, (level - 0.04) * 0.95);
     }
     const lit = Math.min(1, level);
-    this.ambientLight.intensity = 0.55 + lit * 0.14;
+    this.ambientLight.intensity = 0.35 + lit * 0.10;
   }
 
   public dispose(): void {

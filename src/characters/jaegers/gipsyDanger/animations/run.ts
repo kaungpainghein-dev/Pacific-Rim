@@ -1,13 +1,13 @@
 import type { GipsyDangerRig } from "../rig";
 
-const RUN_SPEED = 3.55; // ~1.77s full 2-step heavy sprint stride
+export const RUN_SPEED = 3.90; // ~1.61s full 2-step heavyweight charging stride
 
 /**
  * Evaluates a single leg across one running stride cycle [0, 2*PI):
- *  - [0, PI]: Impact cushion -> mid-stance load absorption -> explosive toe push-off
- *  - (PI, 2*PI): High forward knee drive & heel tuck -> extension into heel-strike
+ *  - [0, PI]: Heavy load absorption -> deep rear push-off extension behind the leaning torso
+ *  - (PI, 2*PI]: Crisp knee drive & recovery -> forward plant
  */
-function evaluateRunLeg(p: number, ampScale: number) {
+function evaluateRunLeg(p: number, pelvisPitch: number, ampScale: number) {
   const angle = ((p % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
 
   let hipPitch: number;
@@ -15,38 +15,38 @@ function evaluateRunLeg(p: number, ampScale: number) {
   let footPitch: number;
 
   if (angle <= Math.PI) {
-    // Stance & push-off phase: sweep thigh from -0.48 (heel-strike) to +0.44 (toe-off)
+    // Stance & explosive push-off: sweep thigh from -0.50 (strike) back to +0.44 (rear drive)
     const stFrac = angle / Math.PI;
     const absorb = Math.sin(stFrac * Math.PI);
-    hipPitch = (-0.48 + stFrac * 0.92) * ampScale;
-    kneePitch = (0.14 + absorb * 0.16) * ampScale;
+    const pushExtend = stFrac > 0.65 ? (stFrac - 0.65) / 0.35 : 0;
+    const pushEase = pushExtend * pushExtend * (3 - 2 * pushExtend);
 
-    // Keep sole grounded early, then roll into heavy toe push-off from 65%..100% stance
-    footPitch = -(hipPitch + kneePitch) * 0.88;
-    if (stFrac > 0.65) {
-      const pushT = (stFrac - 0.65) / 0.35;
-      const pushEase = pushT * pushT * (3 - 2 * pushT);
-      footPitch += pushEase * 0.34 * ampScale;
-    }
+    hipPitch = (-0.50 + stFrac * 0.94) * ampScale;
+    kneePitch = (0.14 + absorb * 0.22 - pushEase * 0.02) * ampScale;
+
+    // L/R UpLeg rest pose is 180-deg Z-flipped relative to Pelvis, so forward pelvisPitch (-X)
+    // enters the leg chain with opposite sign (-pelvisPitch)
+    footPitch = -(hipPitch + kneePitch - pelvisPitch) * 0.96 + pushEase * 0.28 * ampScale;
   } else {
-    // Swing & knee-drive phase: rapid recovery from +0.44 back to -0.48 with deep knee tuck
+    // Swing & forward drive: recover from +0.44 to -0.50 without upright high-knee jogging
     const swingFrac = (angle - Math.PI) / Math.PI;
     const swingLift = Math.sin(swingFrac * Math.PI);
     const sweepEase = swingFrac * swingFrac * (3 - 2 * swingFrac);
 
-    hipPitch = (0.44 - sweepEase * 0.92 - swingLift * 0.28) * ampScale;
-    kneePitch = (0.16 + swingLift * 0.92) * ampScale;
+    hipPitch = (0.44 - sweepEase * 0.94 - swingLift * 0.18) * ampScale;
+    kneePitch = (0.12 + sweepEase * 0.02 + swingLift * 0.78) * ampScale;
 
     const toeHang = 0.28 * 0.5 * (1 + Math.cos(swingFrac * Math.PI)) * ampScale;
-    footPitch = -(hipPitch + kneePitch) * 0.88 + toeHang;
+    footPitch = -(hipPitch + kneePitch - pelvisPitch) * 0.96 + toeHang;
   }
 
   return { hipPitch, kneePitch, footPitch };
 }
 
 /**
- * Evaluates Gipsy Danger's heavyweight charging run cycle with full leg drive,
- * deep knee tuck, opposite-phase athletic arm pump, forward torso lean, and head stabilization.
+ * Evaluates Gipsy Danger's forceful marathon/charging run cycle:
+ * deep forward pelvis & torso lean, heavy grounded stride, dynamic elbow whip,
+ * torso counter-torque, and stabilized Conn-Pod head.
  */
 export function evaluateRun(
   rig: GipsyDangerRig,
@@ -63,25 +63,26 @@ export function evaluateRun(
   const leftLegPhase = phase - Math.PI * 0.5;
   const rightLegPhase = phase + Math.PI * 0.5;
 
-  // 1. Pelvis bounce, hip twist, and lateral weight shift
-  const pelvisBounce = (-0.04 - Math.pow(sinPhase, 2) * 0.13) * ampScale;
+  // 1. Low center-of-gravity bounce, forward hip tilt, and lateral weight shift
+  const pelvisBounce = (-0.06 - Math.pow(sinPhase, 2) * 0.09) * ampScale;
   rig.setPelvisYOffset(pelvisBounce);
 
-  const pelvisYaw = -cosPhase * 0.08 * ampScale;
+  const pelvisPitch = -0.10 * ampScale;
+  const pelvisYaw = -cosPhase * 0.09 * ampScale;
   const pelvisRoll = sinPhase * 0.045 * ampScale;
-  rig.rotateBoneAdditive(rig.bones.pelvis, 0, pelvisYaw, pelvisRoll);
+  rig.rotateBoneAdditive(rig.bones.pelvis, pelvisPitch, pelvisYaw, pelvisRoll);
 
-  // 2. Forward sprint torso lean, counter-rotation, and stabilized Conn-Pod head
-  const torsoLean = -0.15 * ampScale;
-  const counterYaw = sinPhase * 0.11 * ampScale - pelvisYaw * 0.65;
-  rig.rotateBoneAdditive(rig.bones.spine1, torsoLean * 0.55, counterYaw * 0.35, -pelvisRoll * 0.3);
-  rig.rotateBoneAdditive(rig.bones.spine2, torsoLean * 0.30, counterYaw * 0.40, -pelvisRoll * 0.3);
-  rig.rotateBoneAdditive(rig.bones.spine3, torsoLean * 0.15, counterYaw * 0.25, -pelvisRoll * 0.2);
-  rig.rotateBoneAdditive(rig.bones.head, -torsoLean * 0.95, -counterYaw * 0.35, 0);
+  // 2. Forward charging torso lean (~20.6 deg total with pelvis), counter-rotation, and stabilized Conn-Pod
+  const torsoLean = -0.26 * ampScale;
+  const counterYaw = sinPhase * 0.14 * ampScale - pelvisYaw * 0.65;
+  rig.rotateBoneAdditive(rig.bones.spine1, torsoLean * 0.45, counterYaw * 0.35, -pelvisRoll * 0.3);
+  rig.rotateBoneAdditive(rig.bones.spine2, torsoLean * 0.35, counterYaw * 0.40, -pelvisRoll * 0.3);
+  rig.rotateBoneAdditive(rig.bones.spine3, torsoLean * 0.20, counterYaw * 0.25, -pelvisRoll * 0.2);
+  rig.rotateBoneAdditive(rig.bones.head, -(pelvisPitch + torsoLean) * 0.78, -counterYaw * 0.35, 0);
 
-  // 3. Leg swing & knee drive
-  const left = evaluateRunLeg(leftLegPhase, ampScale);
-  const right = evaluateRunLeg(rightLegPhase, ampScale);
+  // 3. Heavy leg drive
+  const left = evaluateRunLeg(leftLegPhase, pelvisPitch, ampScale);
+  const right = evaluateRunLeg(rightLegPhase, pelvisPitch, ampScale);
 
   rig.rotateBoneAdditive(rig.bones.lUpLeg, left.hipPitch, 0, 0);
   rig.rotateBoneAdditive(rig.bones.lKnee, left.kneePitch, 0, 0);
@@ -91,19 +92,19 @@ export function evaluateRun(
   rig.rotateBoneAdditive(rig.bones.rKnee, right.kneePitch, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rFoot, right.footPitch, 0, 0);
 
-  // 4. Opposite-phase athletic arm swing (sinPhase = +1 at left heel-strike -> right arm forward)
+  // 4. Forceful opposite-phase arm drive with dynamic elbow extension on backswing
   const rArmFwd = sinPhase;
   const lArmFwd = -sinPhase;
-  const shoulderFlare = 0.08 + 0.04 * ampScale;
+  const shoulderFlare = 0.09 + 0.05 * ampScale;
 
-  // Forward drive (-pitch) reaches slightly higher than backswing (+pitch); elbows stay bent (~65-88 deg)
-  const lArmPitch = (-lArmFwd * 0.78 - 0.08) * ampScale;
-  const rArmPitch = (-rArmFwd * 0.78 - 0.08) * ampScale;
-  const lArmYaw = Math.max(0, lArmFwd) * 0.16 * ampScale;
-  const rArmYaw = -Math.max(0, rArmFwd) * 0.16 * ampScale;
+  // Forward drive (-0.70) reaches cleanly ahead while backswing (+0.38) stays compact behind the hip
+  const lArmPitch = (-0.16 - lArmFwd * 0.54) * ampScale;
+  const rArmPitch = (-0.16 - rArmFwd * 0.54) * ampScale;
+  const lArmYaw = Math.max(0, lArmFwd) * 0.14 * ampScale;
+  const rArmYaw = -Math.max(0, rArmFwd) * 0.14 * ampScale;
 
-  const lForeArmPitch = (-1.12 - Math.max(0, lArmFwd) * 0.38) * ampScale;
-  const rForeArmPitch = (-1.12 - Math.max(0, rArmFwd) * 0.38) * ampScale;
+  const lForeArmPitch = (-0.88 - (0.5 + 0.5 * lArmFwd) * 0.42) * ampScale;
+  const rForeArmPitch = (-0.88 - (0.5 + 0.5 * rArmFwd) * 0.42) * ampScale;
 
   rig.rotateBoneAdditive(rig.bones.lArm, lArmPitch, lArmYaw, -shoulderFlare);
   rig.rotateBoneAdditive(rig.bones.rArm, rArmPitch, rArmYaw, shoulderFlare);
@@ -113,7 +114,7 @@ export function evaluateRun(
   // Keep collar armor locked to the upper chest so the neck coils don't rock with arm swing
   rig.rotateBoneAdditive(rig.bones.lCollar, 0, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rCollar, 0, 0, 0);
-  rig.clenchBothFists(0.85 * ampScale);
+  rig.clenchBothFists(0.95 * ampScale);
 
   // 5. Footstep impacts synced to heel-strike
   const currentPhaseNorm = ((phase / (Math.PI * 2)) % 1 + 1) % 1;

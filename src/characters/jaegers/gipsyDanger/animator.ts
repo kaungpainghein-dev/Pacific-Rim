@@ -2,8 +2,8 @@ import { GipsyDangerRig } from "./rig";
 import type { ICharacterAnimator, CharacterMode } from "../../common/types";
 
 import { evaluateIdle } from "./animations/idle";
-import { evaluateWalk } from "./animations/walk";
-import { evaluateRun } from "./animations/run";
+import { evaluateWalk, WALK_SPEED } from "./animations/walk";
+import { evaluateRun, RUN_SPEED } from "./animations/run";
 import { evaluateSideWalk, getSideWalkRootFactor } from "./animations/sideWalk";
 import { evaluatePunch } from "./animations/punch";
 import { evaluateGuard } from "./animations/guard";
@@ -32,7 +32,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
       if (this._mode === "idle" && newMode === "walk" && this.transitionTime >= this.transitionDuration) {
         this.transitionTime = this.transitionDuration;
       } else {
-        this.beginTransition(newMode === "idle" ? 0.38 : 0.35);
+        this.beginTransition(newMode === "idle" ? 0.24 : 0.22);
       }
       if (newMode === "walk") {
         if (this._strafeDirection !== 0) {
@@ -40,14 +40,14 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
           this.lastFootStepPhase = 0;
         } else {
           // Start from grounded stride phase (norm 0.25: left planted, right at lift-off) and ramp in
-          const walkSpeed = 1.65 - this.stairFactor * 0.30;
+          const walkSpeed = WALK_SPEED - this.stairFactor * 0.35;
           this.walkTime = (Math.PI * 0.5) / walkSpeed;
           this.lastFootStepPhase = 0.25;
         }
         this.walkRampTime = 0;
       } else if (newMode === "run") {
         // Start from grounded heel-strike phase (norm 0.25) and ramp stride amplitude smoothly
-        this.walkTime = (Math.PI * 0.5) / 3.55;
+        this.walkTime = (Math.PI * 0.5) / RUN_SPEED;
         this.lastFootStepPhase = 0.25;
         this.walkRampTime = 0;
       }
@@ -84,7 +84,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
 
   public setStrafeDirection(dir: -1 | 0 | 1): void {
     if (this._strafeDirection !== dir) {
-      if (this._mode === "walk") this.beginTransition(0.20);
+      if (this._mode === "walk") this.beginTransition(0.16);
       if (dir !== 0) {
         this.walkTime = 0;
         this.lastFootStepPhase = 0;
@@ -152,7 +152,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
 
   // Smooth state cross-fade state
   private transitionTime: number = 1;
-  private transitionDuration: number = 0.35;
+  private transitionDuration: number = 0.22;
 
   constructor(rig: GipsyDangerRig) {
     this.rig = rig;
@@ -177,7 +177,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         (!this.isDodgingState || this.dodgeProgress >= 0.80)
       ) {
         const fromGuard = this.isGuarding && !this.isDodgingState;
-        this.beginTransition(fromGuard ? 0.18 : this.isDodgingState ? 0.25 : 0.20);
+        this.beginTransition(fromGuard ? 0.14 : this.isDodgingState ? 0.18 : 0.16);
         this.isDodgingState = false;
         this.dodgeProgress = 0;
         this.isFiringPlasma = true;
@@ -192,7 +192,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     // Allow counter-punch cancel during the final dodge recovery settle (>= 0.80)
     if (!this.isPunching && (!this.isDodgingState || this.dodgeProgress >= 0.80)) {
       const fromGuard = this.isGuarding && !this.isDodgingState;
-      this.beginTransition(fromGuard ? 0.55 : this.isDodgingState ? 0.28 : 0.20);
+      this.beginTransition(fromGuard ? 0.28 : this.isDodgingState ? 0.18 : 0.16);
       this.isDodgingState = false;
       this.dodgeProgress = 0;
       this.isPunching = true;
@@ -209,7 +209,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     if (this.isPunching || this.isFiringPlasma || this.isDodgingState) return this._isPlasmaMode;
     this._isPlasmaMode = !this._isPlasmaMode;
     if (this.isGuarding) {
-      this.beginTransition(0.40);
+      this.beginTransition(0.24);
     }
     return this._isPlasmaMode;
   }
@@ -242,7 +242,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     if (this.isGuarding === guarding) return;
     this.isGuarding = guarding;
     if (!this.isPunching && !this.isDodgingState) {
-      this.beginTransition(guarding ? 0.48 : 0.52);
+      this.beginTransition(guarding ? 0.28 : 0.28);
       if (guarding) this._mode = "idle";
     }
   }
@@ -265,10 +265,10 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
 
     // 2. Active action progress (Attack & Dodge)
     if (this.isPunching) {
-      const punchRate = this.isPunchFromGuard ? 0.40 : 0.54;
+      const punchRate = this.isPunchFromGuard ? 0.52 : 0.62;
       this.punchProgress += deltaTime * punchRate;
       if (this.punchProgress >= 1) {
-        this.beginTransition(this.isGuarding ? 0.50 : 0.25);
+        this.beginTransition(this.isGuarding ? 0.26 : 0.18);
         this.punchProgress = 0;
         this.isPunching = false;
         this.rig.clenchBothFists(0);
@@ -278,7 +278,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     if (this.isFiringPlasma) {
       this.plasmaShotProgress += deltaTime / PLASMA_SHOT_DURATION;
       if (this.plasmaShotProgress >= 1) {
-        this.beginTransition(this.isGuarding ? 0.25 : 0.22);
+        this.beginTransition(this.isGuarding ? 0.18 : 0.18);
         this.plasmaShotProgress = 0;
         this.isFiringPlasma = false;
       }
@@ -287,7 +287,7 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
     if (this.isDodgingState) {
       this.dodgeProgress += deltaTime / DODGE_DURATION;
       if (this.dodgeProgress >= 1) {
-        this.beginTransition(0.22);
+        this.beginTransition(0.18);
         this.dodgeProgress = 0;
         this.isDodgingState = false;
       }
@@ -334,8 +334,8 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         case "walk": {
           if (this._strafeDirection !== 0) {
             this.walkTime += deltaTime;
-            this.walkRampTime = Math.min(0.45, this.walkRampTime + deltaTime);
-            const strafeAmp = Math.sin((this.walkRampTime / 0.45) * Math.PI * 0.5);
+            this.walkRampTime = Math.min(0.28, this.walkRampTime + deltaTime);
+            const strafeAmp = Math.sin((this.walkRampTime / 0.28) * Math.PI * 0.5);
             this.lastFootStepPhase = evaluateSideWalk(
               this.rig,
               this.walkTime,
@@ -347,8 +347,8 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
             break;
           }
           this.walkTime += deltaTime * this.walkDirection;
-          this.walkRampTime = Math.min(0.90, this.walkRampTime + deltaTime);
-          const rampP = this.walkRampTime / 0.90;
+          this.walkRampTime = Math.min(0.45, this.walkRampTime + deltaTime);
+          const rampP = this.walkRampTime / 0.45;
           const walkAmp = Math.sin(rampP * Math.PI * 0.5);
           this.lastFootStepPhase = evaluateWalk(
             this.rig,
@@ -362,8 +362,8 @@ export class GipsyDangerAnimator implements ICharacterAnimator {
         }
         case "run": {
           this.walkTime += deltaTime;
-          this.walkRampTime = Math.min(0.45, this.walkRampTime + deltaTime);
-          const runAmp = Math.sin((this.walkRampTime / 0.45) * Math.PI * 0.5);
+          this.walkRampTime = Math.min(0.28, this.walkRampTime + deltaTime);
+          const runAmp = Math.sin((this.walkRampTime / 0.28) * Math.PI * 0.5);
           this.lastFootStepPhase = evaluateRun(
             this.rig,
             this.walkTime,

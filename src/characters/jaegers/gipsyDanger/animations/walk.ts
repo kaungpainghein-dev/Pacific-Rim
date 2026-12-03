@@ -1,5 +1,7 @@
 import type { GipsyDangerRig } from "../rig";
 
+export const WALK_SPEED = 2.25; // ~1.40s per step matching 27.0 m/s stride
+
 /**
  * Calculates joint angles for a single leg during a colossal bipedal walk cycle.
  * @param p Normalized phase for this leg in radians [0, 2*PI)
@@ -59,8 +61,8 @@ export function evaluateWalk(
   stairFactor: number = 0,
   ampScale: number = 1
 ): number {
-  // 1. Cadence: ~1.65 rad/s (~1.9s per step) reflecting 7,080 metric tons of inertia
-  const walkSpeed = 1.65 - stairFactor * 0.30;
+  // 1. Cadence: ~2.25 rad/s (~1.40s per step) synced to 27.0 m/s forward stride
+  const walkSpeed = WALK_SPEED - stairFactor * 0.35;
   const phase = t * walkSpeed;
 
   // Stride phases: left foot strikes at phase = PI/2 (norm = 0.25), right at 3*PI/2 (norm = 0.75)
@@ -98,26 +100,30 @@ export function evaluateWalk(
   rig.rotateBoneAdditive(rig.bones.rKnee, right.kneePitch, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rFoot, right.footPitch, 0, 0);
 
-  // 5. Coordinated Arm Swings with Elbow Pumping
-  // Arms counterbalance legs
-  const armAmp = 0.26 * ampScale;
-  const lArmPitch = Math.cos(phase) * armAmp;
-  const rArmPitch = -Math.cos(phase) * armAmp;
+  // 5. Coordinated Arm Swings with Higher Forward Carry & Elbow Pump
+  // Counterbalance legs (sin(phase) = +1 -> left leg forward, right arm forward)
+  const sinPhase = Math.sin(phase);
+  const lArmFwd = -sinPhase;
+  const rArmFwd = sinPhase;
+  const armAmp = 0.42 * ampScale;
+  const armForwardBias = -0.06 * ampScale;
+  const lArmPitch = -lArmFwd * armAmp + armForwardBias;
+  const rArmPitch = -rArmFwd * armAmp + armForwardBias;
 
-  // Elbows flex on forward pump and open slightly on backswing
-  const lForeArm = -0.22 * ampScale - Math.max(0, lArmPitch) * 0.35;
-  const rForeArm = -0.22 * ampScale - Math.max(0, rArmPitch) * 0.35;
+  // Elbows stay naturally bent and lift higher on the forward swing instead of dangling stiffly
+  const lForeArm = (-0.36 - Math.max(0, lArmFwd) * 0.34) * ampScale;
+  const rForeArm = (-0.36 - Math.max(0, rArmFwd) * 0.34) * ampScale;
 
-  // Broad Mark-3 shoulders flare outward slightly from idle (-0.05 -> -0.08) to clear the hips
-  const shoulderFlare = 0.05 + 0.03 * ampScale;
+  // Broad Mark-3 shoulders flare outward slightly from idle (-0.05 -> -0.09) to clear the hips
+  const shoulderFlare = 0.05 + 0.04 * ampScale;
   rig.rotateBoneAdditive(rig.bones.lArm, lArmPitch, 0, -shoulderFlare);
   rig.rotateBoneAdditive(rig.bones.rArm, rArmPitch, 0, shoulderFlare);
   rig.rotateBoneAdditive(rig.bones.lForeArm, lForeArm, 0, 0);
   rig.rotateBoneAdditive(rig.bones.rForeArm, rForeArm, 0, 0);
 
   // Subtle collar hydraulic shrug with arm swing
-  rig.rotateBoneAdditive(rig.bones.lCollar, lArmPitch * 0.12, 0, 0);
-  rig.rotateBoneAdditive(rig.bones.rCollar, rArmPitch * 0.12, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.lCollar, lArmPitch * 0.10, 0, 0);
+  rig.rotateBoneAdditive(rig.bones.rCollar, rArmPitch * 0.10, 0, 0);
 
   // 6. Synchronized Footstep Impact Triggers (Exact Heel Strike)
   const currentPhaseNorm = ((phase / (Math.PI * 2)) % 1 + 1) % 1;

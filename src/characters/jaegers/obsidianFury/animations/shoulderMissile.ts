@@ -1,7 +1,7 @@
 import { Scalar } from "@babylonjs/core/Maths/math.scalar";
 import type { ObsidianFuryRig } from "../rig";
 
-export const SHOULDER_MISSILE_DURATION = 1.45;
+export const SHOULDER_MISSILE_DURATION = 1.05;
 export const SHOULDER_MISSILE_FIRE_PROGRESS = 0.38;
 
 export interface IShoulderMissileResult {

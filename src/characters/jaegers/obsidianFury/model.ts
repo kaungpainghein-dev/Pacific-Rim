@@ -367,25 +367,29 @@ export class ObsidianFury implements ICharacter {
     if (lockFacingYaw !== undefined) {
       const rootYaw = this.rootMesh.rotation.y;
       const yawDiff = Math.atan2(Math.sin(lockFacingYaw - rootYaw), Math.cos(lockFacingYaw - rootYaw));
-      this.rootMesh.rotation.y += yawDiff * Math.min(1, deltaTime * 9.0);
+      this.rootMesh.rotation.y += yawDiff * Math.min(1, deltaTime * 12.0);
 
       const dir = this.tmpMoveDir.copyFrom(moveDir).normalize();
       const fwdDot = dir.x * (-Math.sin(lockFacingYaw)) + dir.z * (-Math.cos(lockFacingYaw));
       const rightDot = dir.x * (-Math.cos(lockFacingYaw)) + dir.z * Math.sin(lockFacingYaw);
 
-      if (Math.abs(rightDot) > Math.abs(fwdDot) + 0.1) {
+      const isStrafe = Math.abs(rightDot) > Math.abs(fwdDot) + 0.1;
+      const isForwardSprint = !isStrafe && fwdDot >= 0 && this.animator.isRunMode;
+
+      if (isStrafe) {
         this.animator.walkDirection = 1;
         this.animator.setStrafeDirection(rightDot >= 0 ? 1 : -1);
       } else {
         this.animator.setStrafeDirection(0);
         this.animator.walkDirection = fwdDot >= 0 ? 1 : -1;
       }
-      if (this.animator.mode !== "walk") {
-        this.animator.mode = "walk";
+      const targetMode: CharacterMode = isForwardSprint ? "run" : "walk";
+      if (this.animator.mode !== targetMode) {
+        this.animator.mode = targetMode;
       }
 
-      const moveScale = this.animator.getSideWalkMoveFactor();
-      const baseSpeed = this.animator.isRunMode ? 26.5 : 18.5;
+      const moveScale = isForwardSprint ? 1 : this.animator.getSideWalkMoveFactor();
+      const baseSpeed = isForwardSprint ? 48.0 : this.animator.isRunMode ? 34.0 : 24.0;
       const newX = this.rootMesh.position.x + dir.x * baseSpeed * moveScale * deltaTime;
       const newZ = this.rootMesh.position.z + dir.z * baseSpeed * moveScale * deltaTime;
       const elevation = getElevation(newX, newZ, this.rootMesh.position.y);
@@ -406,7 +410,7 @@ export class ObsidianFury implements ICharacter {
     const diff = Math.atan2(Math.sin(targetYaw - rootYaw), Math.cos(targetYaw - rootYaw));
     const moveMode: CharacterMode = this.animator.isRunMode ? "run" : "walk";
     const isMoving = this.animator.mode === "walk" || this.animator.mode === "run";
-    const turnThreshold = isMoving ? 1.2 : 0.35;
+    const turnThreshold = isMoving ? 1.45 : 0.85;
 
     if (Math.abs(diff) > turnThreshold) {
       const dirSign = Math.abs(diff) > Math.PI - 0.05 ? 1 : Math.sign(diff);
@@ -414,7 +418,7 @@ export class ObsidianFury implements ICharacter {
       if (this.animator.mode !== "turn") {
         this.animator.mode = "turn";
       }
-      const rootTurnRate = 1.85 * getTurnRootFactor(this.animator.turnTime);
+      const rootTurnRate = 3.50 * getTurnRootFactor(this.animator.turnTime);
       this.rootMesh.rotation.y += dirSign * Math.min(rootTurnRate * deltaTime, Math.abs(diff));
 
       const elevation = getElevation(this.rootMesh.position.x, this.rootMesh.position.z, this.rootMesh.position.y);
@@ -423,13 +427,13 @@ export class ObsidianFury implements ICharacter {
       return;
     }
 
-    const steerSpeed = isMoving ? 3.2 : 6.0;
+    const steerSpeed = isMoving ? 5.8 : 9.5;
     this.rootMesh.rotation.y += Math.sign(diff) * Math.min(Math.abs(diff), deltaTime * steerSpeed);
     if (this.animator.mode !== moveMode) {
       this.animator.mode = moveMode;
     }
 
-    const speed = moveMode === "run" ? 34.0 : 19.5;
+    const speed = moveMode === "run" ? 48.0 : 27.0;
     const yaw = this.rootMesh.rotation.y;
     const forwardX = -Math.sin(yaw);
     const forwardZ = -Math.cos(yaw);

@@ -1,10 +1,10 @@
 import type { Scene } from "@babylonjs/core/scene";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Light } from "@babylonjs/core/Lights/light";
 import { PointLight } from "@babylonjs/core/Lights/pointLight";
-import { SpotLight } from "@babylonjs/core/Lights/spotLight";
 import { Color3, Vector3 } from "@babylonjs/core/Maths/math";
 
 /**
@@ -16,22 +16,25 @@ export class HangarBay {
   private readonly materials: StandardMaterial[] = [];
   private readonly gantryLeft: Mesh;
   private readonly gantryRight: Mesh;
-  private readonly bayLights: (PointLight | SpotLight)[] = [];
+  private readonly bayFillLight: PointLight;
   private readonly klaxonLights: PointLight[] = [];
   private readonly klaxonMat: StandardMaterial;
   private readonly reactorLight: PointLight;
 
   constructor(scene: Scene) {
     const steelMat = new StandardMaterial("hangarSteelMat", scene);
-    steelMat.diffuseColor = new Color3(0.15, 0.155, 0.16);
-    steelMat.specularColor = new Color3(0.28, 0.28, 0.29);
-    steelMat.specularPower = 36;
+    steelMat.diffuseColor = new Color3(0.18, 0.19, 0.22);
+    steelMat.emissiveColor = new Color3(0.042, 0.056, 0.075);
+    steelMat.specularColor = new Color3(0.14, 0.14, 0.16);
+    steelMat.specularPower = 16;
     steelMat.maxSimultaneousLights = 4;
     this.materials.push(steelMat);
 
     const trimMat = new StandardMaterial("hangarTrimMat", scene);
-    trimMat.diffuseColor = new Color3(0.28, 0.29, 0.30);
-    trimMat.specularColor = new Color3(0.42, 0.42, 0.44);
+    trimMat.diffuseColor = new Color3(0.26, 0.28, 0.31);
+    trimMat.emissiveColor = new Color3(0.058, 0.076, 0.102);
+    trimMat.specularColor = new Color3(0.20, 0.20, 0.22);
+    trimMat.specularPower = 18;
     trimMat.maxSimultaneousLights = 4;
     this.materials.push(trimMat);
 
@@ -44,6 +47,7 @@ export class HangarBay {
     const bulbMat = new StandardMaterial("hangarBulbMat", scene);
     bulbMat.diffuseColor = new Color3(0.95, 0.95, 0.94);
     bulbMat.emissiveColor = new Color3(0.96, 0.95, 0.92);
+    bulbMat.disableLighting = true;
     this.materials.push(bulbMat);
 
     // Back bulkhead behind the Jaeger (+Z) and side structural ribs
@@ -67,45 +71,26 @@ export class HangarBay {
       this.meshes.push(beam);
     }
 
-    // 4 visible bay floodlight fixtures (2 upper roof lights forward of face at z=-12 + 2 flanking bay fixtures)
-    const fixtureSpecs = [
-      { pos: new Vector3(-12, 86, -12), target: new Vector3(0, 72, -2), hasSpot: true, intensity: 3.2, angle: Math.PI / 2.2 },
-      { pos: new Vector3(12, 86, -12), target: new Vector3(0, 72, -2), hasSpot: true, intensity: 3.2, angle: Math.PI / 2.2 },
-      { pos: new Vector3(-26, 72, -24), target: new Vector3(0, 71, 0), hasSpot: false, intensity: 0, angle: Math.PI / 2 },
-      { pos: new Vector3(26, 72, -24), target: new Vector3(0, 71, 0), hasSpot: false, intensity: 0, angle: Math.PI / 2 },
-    ];
-    fixtureSpecs.forEach((spec, idx) => {
-      const dir = spec.target.subtract(spec.pos).normalize();
+    // Sci-fi linear ceiling light strips
+    for (const [idx, z] of ([-20, -12, 6] as const).entries()) {
+      const stripHousing = MeshBuilder.CreateBox(`hangarLightBarHousing_${idx}`, { width: 58, height: 0.65, depth: 1.8 }, scene);
+      stripHousing.position.set(0, 89.4, z);
+      stripHousing.material = trimMat;
+      this.meshes.push(stripHousing);
 
-      const housing = MeshBuilder.CreateCylinder(`hangarLampHousing_${idx}`, { diameter: 2.8, height: 3.4 }, scene);
-      housing.position.copyFrom(spec.pos);
-      housing.lookAt(spec.target);
-      housing.rotate(Vector3.Right(), Math.PI / 2);
-      housing.material = steelMat;
-      this.meshes.push(housing);
+      const stripLed = MeshBuilder.CreateBox(`hangarLightBarLed_${idx}`, { width: 54, height: 0.35, depth: 1.1 }, scene);
+      stripLed.position.set(0, 89.05, z);
+      stripLed.material = bulbMat;
+      this.meshes.push(stripLed);
+    }
 
-      const bulb = MeshBuilder.CreateCylinder(`hangarLampBulb_${idx}`, { diameter: 2.3, height: 0.35 }, scene);
-      bulb.parent = housing;
-      bulb.position.set(0, 1.65, 0);
-      bulb.material = bulbMat;
-      this.meshes.push(bulb);
-
-      if (spec.hasSpot) {
-        const spot = new SpotLight(
-          `hangarSpotLight_${idx}`,
-          spec.pos.add(dir.scale(2)),
-          dir,
-          spec.angle,
-          1.5,
-          scene
-        );
-        spot.falloffType = Light.FALLOFF_STANDARD;
-        spot.diffuse = new Color3(0.98, 0.96, 0.92);
-        spot.range = 140;
-        spot.intensity = spec.intensity;
-        this.bayLights.push(spot);
-      }
-    });
+    // Single bay-only overhead fill light (excludes Jaeger meshes so room brightness stays independent)
+    const bayFillLight = new PointLight("hangarBayFillLight", new Vector3(0, 82, -16), scene);
+    bayFillLight.falloffType = Light.FALLOFF_STANDARD;
+    bayFillLight.diffuse = new Color3(0.84, 0.91, 1.0);
+    bayFillLight.range = 200;
+    bayFillLight.intensity = 1.30;
+    this.bayFillLight = bayFillLight;
 
     // Retractable shoulder-level gantry bridges flanking the Jaeger
     const makeGantry = (name: string, x: number, sign: number): Mesh => {
@@ -192,8 +177,12 @@ export class HangarBay {
     this.reactorLight.intensity = blaze * blaze * blaze * 3.0;
   }
 
+  public setExcludedJaegerMeshes(meshes: AbstractMesh[]): void {
+    this.bayFillLight.excludedMeshes = meshes;
+  }
+
   public dispose(): void {
-    for (const l of this.bayLights) l.dispose();
+    this.bayFillLight.dispose();
     for (const l of this.klaxonLights) l.dispose();
     this.reactorLight.dispose();
     for (const m of this.meshes) m.dispose();

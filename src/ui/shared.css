@@ -71,7 +71,8 @@ body.cinematic-intro #mobile-controls {
 body.game-mode #btn-pause-arena {
   display: inline-block;
 }
-body.cinematic-intro #btn-pause-arena {
+body.cinematic-intro #btn-pause-arena,
+body.cinematic-intro #btn-fullscreen {
   display: none !important;
 }
 #ui-overlay h2 {
@@ -171,6 +172,12 @@ button.active {
   background: #0284c7;
   border-color: #38bdf8;
   color: #ffffff;
+}
+body.game-mode #top-right-hud {
+  top: 16px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
 }
 #fps-counter {
   font-family: inherit;
@@ -344,6 +351,12 @@ body.mobile-layout #top-right-hud {
   top: 10px;
   right: 10px;
 }
+body.mobile-layout.game-mode #top-right-hud {
+  top: 10px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+}
 body.mobile-layout #mobile-controls {
   display: flex;
 }
@@ -364,6 +377,12 @@ body.mobile-layout #mobile-controls {
   #top-right-hud {
     top: 10px;
     right: 10px;
+  }
+  body.game-mode #top-right-hud {
+    top: 10px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
   }
   #mobile-controls {
     display: flex;
