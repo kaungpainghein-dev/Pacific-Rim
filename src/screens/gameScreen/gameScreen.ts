@@ -48,6 +48,47 @@ const RADAR_CANVAS_SIZE = 512;
 const RADAR_WORLD_CENTER_Z = -220;
 const RADAR_PX_PER_M = 0.5;
 
+const JAEGER_CONTROL_SPECS: Record<
+  CharacterId,
+  {
+    armSub: string;
+    fireSub: string | null;
+    meleeSub: string;
+    rows: readonly { key: string; action: string }[];
+  }
+> = {
+  gipsy: {
+    armSub: "Plasma",
+    fireSub: "Fire",
+    meleeSub: "Punch",
+    rows: [
+      { key: "WASD · Arrows", action: "Move" },
+      { key: "Q", action: "Toggle Sprint" },
+      { key: "F + Move", action: "Lateral Dodge" },
+      { key: "G (Hold)", action: "Armored Guard" },
+      { key: "Space", action: "Power Punch" },
+      { key: "E", action: "Arm Plasma" },
+      { key: "R", action: "Fire Plasma" },
+      { key: "Esc", action: "Pause" },
+    ],
+  },
+  obsidian: {
+    armSub: "Missiles",
+    fireSub: "Fire",
+    meleeSub: "Slash",
+    rows: [
+      { key: "WASD · Arrows", action: "Move" },
+      { key: "Q", action: "Toggle Sprint" },
+      { key: "F + Move", action: "Lateral Dodge" },
+      { key: "G (Hold)", action: "Dual-Blade Guard" },
+      { key: "Space", action: "2-Hit Sword Combo" },
+      { key: "E", action: "Open Missile Pods" },
+      { key: "R", action: "Fire Missiles" },
+      { key: "Esc", action: "Pause" },
+    ],
+  },
+};
+
 export class GameArenaScreen implements IGameScreen {
   public readonly id: ScreenId = "game";
   public readonly scene: Scene;
@@ -111,6 +152,11 @@ export class GameArenaScreen implements IGameScreen {
   private matchTitle: HTMLElement | null = null;
   private matchSub: HTMLElement | null = null;
   private pauseModal: HTMLElement | null = null;
+  private pauseMainView: HTMLElement | null = null;
+  private pauseControlsView: HTMLElement | null = null;
+  private pauseControlsList: HTMLElement | null = null;
+  private pcControlsHud: HTMLElement | null = null;
+  private isPcKeysVisible: boolean = true;
   private radarViewport: HTMLElement | null = null;
   private radarMapCanvas: HTMLCanvasElement | null = null;
   private radarEnemyDot: HTMLElement | null = null;
@@ -489,6 +535,7 @@ export class GameArenaScreen implements IGameScreen {
 
     const defLabel = charId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
     setCharActive(charId);
+    this.syncControlsHud(charId);
 
     // Reset shoulder-aim camera state when switching characters
     this.aimDelayTimer = 0;
@@ -711,13 +758,25 @@ export class GameArenaScreen implements IGameScreen {
 
     const btnPause = document.getElementById("btn-pause-arena");
     const btnPauseContinue = document.getElementById("btn-pause-continue");
+    const btnPauseControls = document.getElementById("btn-pause-controls");
+    const btnPauseControlsBack = document.getElementById("btn-pause-controls-back");
     const btnPauseHangar = document.getElementById("btn-pause-hangar");
+    const btnToggleKeys = document.getElementById("btn-toggle-keys");
     if (btnPause) btnPause.onclick = () => this.setPaused(!this.isPaused);
     if (btnPauseContinue) btnPauseContinue.onclick = () => this.setPaused(false);
+    if (btnPauseControls) btnPauseControls.onclick = () => this.showPauseControls(true);
+    if (btnPauseControlsBack) btnPauseControlsBack.onclick = () => this.showPauseControls(false);
     if (btnPauseHangar) btnPauseHangar.onclick = () => {
       this.setPaused(false);
       this.onExit?.();
     };
+    if (btnToggleKeys) {
+      btnToggleKeys.onclick = () => {
+        this.isPcKeysVisible = !this.isPcKeysVisible;
+        this.pcControlsHud?.classList.toggle("is-hidden", !this.isPcKeysVisible);
+        btnToggleKeys.textContent = this.isPcKeysVisible ? "Show Controls: ON" : "Show Controls: OFF";
+      };
+    }
     this.pauseKeyHandler = (ev: KeyboardEvent) => {
       if (ev.key === "Escape" && !this.aerialDrop && this.combat?.matchResult === "playing") {
         this.setPaused(!this.isPaused);
@@ -759,6 +818,10 @@ export class GameArenaScreen implements IGameScreen {
     this.matchTitle = document.getElementById("match-result-title");
     this.matchSub = document.getElementById("match-result-sub");
     this.pauseModal = document.getElementById("pause-modal");
+    this.pauseMainView = document.getElementById("pause-main-view");
+    this.pauseControlsView = document.getElementById("pause-controls-view");
+    this.pauseControlsList = document.getElementById("pause-controls-list");
+    this.pcControlsHud = document.getElementById("pc-controls-hud");
     this.radarViewport = document.getElementById("radar-viewport");
     this.radarMapCanvas = document.getElementById("radar-map-canvas") as HTMLCanvasElement | null;
     this.radarEnemyDot = document.getElementById("radar-enemy-dot");
@@ -859,11 +922,51 @@ export class GameArenaScreen implements IGameScreen {
   private setPaused(paused: boolean): void {
     if (this.combat?.matchResult !== "playing" && paused) return;
     this.isPaused = paused;
+    if (!paused) this.showPauseControls(false);
     if (this.pauseModal) {
       this.pauseModal.style.display = paused ? "block" : "none";
     }
     const btnPause = document.getElementById("btn-pause-arena");
     btnPause?.classList.toggle("active", paused);
+  }
+
+  private showPauseControls(show: boolean): void {
+    this.pauseModal?.classList.toggle("is-controls", show);
+    if (this.pauseMainView) this.pauseMainView.hidden = show;
+    if (this.pauseControlsView) this.pauseControlsView.hidden = !show;
+    if (show) {
+      this.renderPauseControls(this.characterManager.activeId);
+    }
+  }
+
+  private renderPauseControls(charId: CharacterId): void {
+    const subEl = document.getElementById("pause-controls-sub");
+    if (subEl) subEl.textContent = charId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
+    if (!this.pauseControlsList) return;
+    const spec = JAEGER_CONTROL_SPECS[charId];
+    this.pauseControlsList.innerHTML = spec.rows
+      .map(
+        (r) =>
+          `<div class="pause-ctrl-item"><span class="pause-ctrl-key">${r.key}</span><span class="pause-ctrl-action">${r.action}</span></div>`
+      )
+      .join("");
+  }
+
+  private syncControlsHud(charId: CharacterId): void {
+    const spec = JAEGER_CONTROL_SPECS[charId];
+    const armEl = document.getElementById("pc-key-arm-sub");
+    const fireEl = document.getElementById("pc-key-fire-sub");
+    const fireBox = document.getElementById("pc-key-fire-box");
+    const meleeEl = document.getElementById("pc-key-melee-sub");
+    if (armEl) armEl.textContent = spec.armSub;
+    if (meleeEl) meleeEl.textContent = spec.meleeSub;
+    if (fireBox) fireBox.style.display = spec.fireSub ? "flex" : "none";
+    if (fireEl && spec.fireSub) fireEl.textContent = spec.fireSub;
+    this.pcControlsHud?.classList.toggle("is-hidden", !this.isPcKeysVisible);
+    const btnToggleKeys = document.getElementById("btn-toggle-keys");
+    if (btnToggleKeys) {
+      btnToggleKeys.textContent = this.isPcKeysVisible ? "Show Controls: ON" : "Show Controls: OFF";
+    }
   }
 
   private resolveMissileImpact(
@@ -1117,7 +1220,10 @@ export class GameArenaScreen implements IGameScreen {
       "btn-exit-arena",
       "btn-pause-arena",
       "btn-pause-continue",
+      "btn-pause-controls",
+      "btn-pause-controls-back",
       "btn-pause-hangar",
+      "btn-toggle-keys",
     ]) {
       const el = document.getElementById(id);
       if (el) el.onclick = null;

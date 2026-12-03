@@ -288,10 +288,7 @@ export class HangarScreen implements IGameScreen {
 
   private async loadJaeger(charId: CharacterId): Promise<void> {
     if (this.characterManager.isLoading) return;
-    const statusEl = document.getElementById("hangar-status");
     const nameEl = document.getElementById("hangar-jaeger-name");
-    const subEl = document.getElementById("hangar-jaeger-sub");
-    if (statusEl) statusEl.textContent = "POWERING BAY GANTRY...";
 
     const hiddenMeshes: AbstractMesh[] = [];
     const meshObserver = this.scene.onNewMeshAddedObservable.add((m) => {
@@ -351,11 +348,8 @@ export class HangarScreen implements IGameScreen {
 
       const def = this.characterManager.activeDefinition;
       if (nameEl) nameEl.textContent = def.displayName;
-      if (subEl) subEl.textContent = `${def.subtitle} // ${def.heightM}M`;
-      if (statusEl) statusEl.textContent = "SHATTERDOME // STANDBY";
     } catch (err) {
       console.error("[Hangar] Load error:", err);
-      if (statusEl) statusEl.textContent = "BAY TELEMETRY ERROR";
     } finally {
       this.scene.onNewMeshAddedObservable.remove(meshObserver);
       for (const m of hiddenMeshes) m.isVisible = true;

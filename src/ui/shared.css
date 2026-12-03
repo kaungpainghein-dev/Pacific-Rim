@@ -223,8 +223,8 @@ body.game-mode #top-right-hud {
   width: 108px;
   height: 108px;
   border-radius: 50%;
-  background: rgba(10, 16, 28, 0.65);
-  border: 2px solid rgba(56, 189, 248, 0.4);
+  background: rgba(10, 16, 28, 0.72);
+  border: 2px solid #64748b;
   pointer-events: auto;
   touch-action: none;
 }
@@ -236,14 +236,15 @@ body.game-mode #top-right-hud {
   height: 44px;
   margin: -22px 0 0 -22px;
   border-radius: 50%;
-  background: rgba(56, 189, 248, 0.72);
-  border: 2px solid #e0f2fe;
+  background: rgba(148, 163, 184, 0.72);
+  border: 2px solid #e2e8f0;
   pointer-events: none;
   will-change: transform;
 }
 .mob-move-utils {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
   pointer-events: auto;
 }
@@ -254,9 +255,9 @@ body.game-mode #top-right-hud {
 .mob-btn {
   padding: 0;
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.86);
-  color: #e2e8f0;
-  border: 2px solid rgba(148, 163, 184, 0.5);
+  background: rgba(10, 16, 28, 0.88);
+  color: #ffffff;
+  border: 2px solid #64748b;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -266,9 +267,9 @@ body.game-mode #top-right-hud {
   -webkit-tap-highlight-color: transparent;
 }
 .mob-btn:hover {
-  background: rgba(15, 23, 42, 0.86);
-  color: #e2e8f0;
-  border-color: rgba(148, 163, 184, 0.5);
+  background: rgba(10, 16, 28, 0.88);
+  color: #ffffff;
+  border-color: #64748b;
 }
 .mob-btn:active {
   transform: scale(0.94);
@@ -279,11 +280,11 @@ body.game-mode #top-right-hud {
   font-size: 16px;
 }
 .mob-run {
-  width: 82px;
-  height: 36px;
-  border-radius: 18px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
   font-size: 11px;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
 }
 .mob-right-cluster {
   display: grid;
@@ -293,12 +294,19 @@ body.game-mode #top-right-hud {
   justify-items: center;
   pointer-events: auto;
 }
-.mob-switch {
-  width: 68px;
-  height: 40px;
-  border-radius: 20px;
-  font-size: 9px;
-  letter-spacing: 0.02em;
+.mob-switch,
+#btn-mob-defense,
+#btn-mob-arm {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0;
+  aspect-ratio: 1 / 1;
+  box-sizing: border-box;
+  border-radius: 50%;
+  font-size: 7.5px;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 .mob-primary {
@@ -306,33 +314,21 @@ body.game-mode #top-right-hud {
   height: 68px;
   font-size: 13px;
   letter-spacing: 0.04em;
-  border-color: rgba(56, 189, 248, 0.7);
-  background: rgba(14, 116, 144, 0.42);
+  border-color: #94a3b8;
+  background: rgba(30, 41, 59, 0.88);
 }
-.mob-btn.active {
-  background: #0284c7;
-  border-color: #7dd3fc;
-  color: #ffffff;
-}
-#btn-mob-defense.active {
-  background: #d97706;
-  border-color: #fde68a;
-  color: #ffffff;
-}
-#btn-mob-arm.active {
-  background: #0891b2;
-  border-color: #67e8f9;
-  color: #ffffff;
-}
+.mob-btn.active,
+#btn-mob-defense.active,
+#btn-mob-arm.active,
 #btn-mob-fire.armed {
-  background: rgba(234, 88, 12, 0.85);
-  border-color: #fdba74;
+  background: linear-gradient(135deg, #475569, #334155);
+  border-color: #cbd5e1;
   color: #ffffff;
 }
 #btn-mob-fire.dimmed {
   opacity: 0.48;
-  border-color: rgba(148, 163, 184, 0.35);
-  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(100, 116, 139, 0.55);
+  background: rgba(10, 16, 28, 0.72);
 }
 body.mobile-layout #ui-overlay {
   display: none;

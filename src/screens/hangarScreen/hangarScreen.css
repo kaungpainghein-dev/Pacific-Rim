@@ -327,8 +327,8 @@ body.mobile-layout .hangar-top-left { top: 10px; left: 10px; gap: 8px; }
 body.mobile-layout #btn-hangar-dev { padding: 5px 9px; font-size: 10px; }
 body.mobile-layout #hangar-status { display: none; }
 body.mobile-layout .hangar-arrow { width: 34px; height: 54px; font-size: 24px; }
-body.mobile-layout .hangar-arrow-left { left: 8px; }
-body.mobile-layout .hangar-arrow-right { right: 8px; }
+body.mobile-layout .hangar-arrow-left { left: 48px; }
+body.mobile-layout .hangar-arrow-right { right: 48px; }
 body.mobile-layout .hangar-bottom-bar { bottom: 14px; gap: 8px; }
 body.mobile-layout #hangar-jaeger-name { font-size: 15px; }
 body.mobile-layout #hangar-jaeger-sub { font-size: 9px; }
@@ -349,8 +349,8 @@ body.mobile-layout #btn-map-deploy { padding: 9px 14px; font-size: 11px; }
   #btn-hangar-dev { padding: 5px 9px; font-size: 10px; }
   #hangar-status { display: none; }
   .hangar-arrow { width: 34px; height: 54px; font-size: 24px; }
-  .hangar-arrow-left { left: 8px; }
-  .hangar-arrow-right { right: 8px; }
+  .hangar-arrow-left { left: 48px; }
+  .hangar-arrow-right { right: 48px; }
   .hangar-bottom-bar { bottom: 14px; gap: 8px; }
   #hangar-jaeger-name { font-size: 15px; }
   #hangar-jaeger-sub { font-size: 9px; }

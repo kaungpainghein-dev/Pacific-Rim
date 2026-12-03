@@ -29,14 +29,76 @@
 </div>
 <div id="pause-modal">
   <div class="match-result-inner">
-    <h2 id="pause-title">PAUSED</h2>
-    <div class="pause-actions">
-      <button id="btn-pause-continue" class="active" type="button">Continue</button>
-      <button id="btn-pause-hangar" type="button">Back to Hangar</button>
+    <div id="pause-main-view">
+      <h2 id="pause-title">PAUSED</h2>
+      <div class="pause-actions">
+        <button id="btn-pause-continue" class="active" type="button">Continue</button>
+        <button id="btn-pause-controls" type="button">Controls</button>
+        <button id="btn-pause-hangar" type="button">Back to Hangar</button>
+      </div>
+    </div>
+    <div id="pause-controls-view" hidden>
+      <h2 id="pause-controls-title">CONTROLS</h2>
+      <p id="pause-controls-sub">Gipsy Danger</p>
+      <div id="pause-controls-list"></div>
+      <div class="pause-actions">
+        <button id="btn-toggle-keys" type="button">Show Controls: ON</button>
+        <button id="btn-pause-controls-back" class="active" type="button">Back</button>
+      </div>
     </div>
   </div>
 </div>
 <div id="plasma-reticle"></div>
+<div id="pc-controls-hud" aria-hidden="true">
+  <div id="pc-move-cluster">
+    <div class="pc-key-row pc-key-row-top">
+      <div class="pc-key-box">
+        <span class="pc-key-title">W ↑</span>
+        <span class="pc-key-sub">Forward</span>
+      </div>
+    </div>
+    <div class="pc-key-row">
+      <div class="pc-key-box">
+        <span class="pc-key-title">A ←</span>
+        <span class="pc-key-sub">Left</span>
+      </div>
+      <div class="pc-key-box">
+        <span class="pc-key-title">S ↓</span>
+        <span class="pc-key-sub">Back</span>
+      </div>
+      <div class="pc-key-box">
+        <span class="pc-key-title">D →</span>
+        <span class="pc-key-sub">Right</span>
+      </div>
+    </div>
+  </div>
+  <div id="pc-action-bar">
+    <div class="pc-key-box">
+      <span class="pc-key-title">F + MOVE</span>
+      <span class="pc-key-sub">Dodge</span>
+    </div>
+    <div class="pc-key-box">
+      <span class="pc-key-title">Q</span>
+      <span class="pc-key-sub">Sprint</span>
+    </div>
+    <div class="pc-key-box">
+      <span class="pc-key-title">E</span>
+      <span class="pc-key-sub" id="pc-key-arm-sub">Plasma</span>
+    </div>
+    <div class="pc-key-box" id="pc-key-fire-box">
+      <span class="pc-key-title">R</span>
+      <span class="pc-key-sub" id="pc-key-fire-sub">Fire</span>
+    </div>
+    <div class="pc-key-box">
+      <span class="pc-key-title">G</span>
+      <span class="pc-key-sub">Guard</span>
+    </div>
+    <div class="pc-key-box pc-key-wide">
+      <span class="pc-key-title">SPACE</span>
+      <span class="pc-key-sub" id="pc-key-melee-sub">Punch</span>
+    </div>
+  </div>
+</div>
 <div id="radar-hud" aria-hidden="true">
   <div id="radar-viewport">
     <canvas id="radar-map-canvas" width="512" height="512"></canvas>
