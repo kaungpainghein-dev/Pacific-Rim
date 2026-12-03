@@ -18,6 +18,7 @@ import type { CombatSide, MatchResult } from "../../combat/types";
 import { HarborWorld } from "../../world/harborWorld";
 import { StormSky } from "../../world/stormSky";
 import { getGroundElevation } from "../../world/cityGrid";
+import { HARBOR_RAMP_START_Z, SEAWALL_Z } from "../../world/types";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "../types";
 import {
   mountScreenSlots,
@@ -43,6 +44,9 @@ const BACK_PIVOT_UP = 64.0;
 const BACK_OFFSET_RIGHT = 12.0;
 const DEFAULT_TPS_RADIUS = 118;
 const DEFAULT_TPS_BETA = Math.PI / 2.25;
+const RADAR_CANVAS_SIZE = 512;
+const RADAR_WORLD_CENTER_Z = -220;
+const RADAR_PX_PER_M = 0.5;
 
 export class GameArenaScreen implements IGameScreen {
   public readonly id: ScreenId = "game";
@@ -107,6 +111,10 @@ export class GameArenaScreen implements IGameScreen {
   private matchTitle: HTMLElement | null = null;
   private matchSub: HTMLElement | null = null;
   private pauseModal: HTMLElement | null = null;
+  private radarViewport: HTMLElement | null = null;
+  private radarMapCanvas: HTMLCanvasElement | null = null;
+  private radarEnemyDot: HTMLElement | null = null;
+  private radarRadiusPx: number = 58;
   private isPaused: boolean = false;
   private pauseKeyHandler: ((ev: KeyboardEvent) => void) | null = null;
   private lastPlayerHp: number = -1;
@@ -157,6 +165,7 @@ export class GameArenaScreen implements IGameScreen {
     this.world = await HarborWorld.createAsync(this.scene, (stage) => {
       setStatusBadge(`Deploying ${stage}...`, "loading");
     });
+    this.renderRadarMap();
 
     const charParam = new URLSearchParams(window.location.search).get("char");
     const initialChar: CharacterId = this.initialChar ?? (charParam === "obsidian" ? "obsidian" : "gipsy");
@@ -326,6 +335,7 @@ export class GameArenaScreen implements IGameScreen {
 
       this.syncCombatHud();
       this.updateEnemyOverheadHud(botChar);
+      this.updateRadarHud(player, botChar, camRight, camForward);
 
       // Screen-space reticle tracks muzzle aim ray while over-the-shoulder aim is engaged
       const reticle = this.reticleEl;
@@ -399,6 +409,12 @@ export class GameArenaScreen implements IGameScreen {
   private syncViewportSize(): void {
     this.tmpViewport.width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
     this.tmpViewport.height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    this.syncRadarSize();
+  }
+
+  private syncRadarSize(): void {
+    const w = this.radarViewport?.clientWidth || 128;
+    this.radarRadiusPx = Math.max(20, w * 0.5 - 7);
   }
 
   private getCameraRight(): Vector3 {
@@ -522,6 +538,7 @@ export class GameArenaScreen implements IGameScreen {
             const botTarget = this.enemyBot?.bot;
             const dmg = botTarget ? (this.combat?.applyMeleeHit("player", shockwavePos, botTarget) ?? 0) : 0;
             const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
+            if (collapsed > 0) this.renderRadarMap();
             this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.1 + collapsed * 0.55 + (dmg > 0 ? 0.35 : 0));
           },
           onRangedFire: (muzzlePos, aimDir) => {
@@ -588,6 +605,7 @@ export class GameArenaScreen implements IGameScreen {
           const p = this.characterManager.player;
           const dmg = p ? (this.combat?.applyMeleeHit("bot", shockwavePos, p) ?? 0) : 0;
           const collapsed = this.world?.applyMeleeDamage(shockwavePos, strength) ?? 0;
+          if (collapsed > 0) this.renderRadarMap();
           if (p && (dmg > 0 || collapsed > 0 || Vector3.DistanceSquared(shockwavePos, p.position) < 150 * 150)) {
             const hitTrauma = dmg > 0 ? (p.isGuarding ? 0.18 : 0.55) : 0;
             this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 0.55 + collapsed * 0.45 + hitTrauma);
@@ -741,6 +759,101 @@ export class GameArenaScreen implements IGameScreen {
     this.matchTitle = document.getElementById("match-result-title");
     this.matchSub = document.getElementById("match-result-sub");
     this.pauseModal = document.getElementById("pause-modal");
+    this.radarViewport = document.getElementById("radar-viewport");
+    this.radarMapCanvas = document.getElementById("radar-map-canvas") as HTMLCanvasElement | null;
+    this.radarEnemyDot = document.getElementById("radar-enemy-dot");
+    this.syncRadarSize();
+  }
+
+  private renderRadarMap(): void {
+    const canvas = this.radarMapCanvas;
+    const layout = this.world?.layout;
+    if (!canvas || !layout) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const half = RADAR_CANVAS_SIZE * 0.5;
+    const toX = (wx: number) => half - wx * RADAR_PX_PER_M;
+    const toY = (wz: number) => half + (wz - RADAR_WORLD_CENTER_Z) * RADAR_PX_PER_M;
+
+    ctx.fillStyle = "#071326";
+    ctx.fillRect(0, 0, RADAR_CANVAS_SIZE, RADAR_CANVAS_SIZE);
+
+    const seawallY = toY(SEAWALL_Z);
+    const rampY = toY(HARBOR_RAMP_START_Z);
+    ctx.fillStyle = "#0f233c";
+    ctx.fillRect(0, seawallY, RADAR_CANVAS_SIZE, Math.max(1, rampY - seawallY));
+
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(0, 0, RADAR_CANVAS_SIZE, seawallY);
+
+    ctx.fillStyle = "#283548";
+    const cellPx = layout.cellSize * RADAR_PX_PER_M;
+    for (let r = 0; r < layout.rows; r++) {
+      for (let c = 0; c < layout.cols; c++) {
+        if (layout.grid[r][c] !== 1) continue;
+        const cx = layout.originX + c * layout.cellSize;
+        const cz = layout.originZ - r * layout.cellSize;
+        ctx.fillRect(
+          toX(cx + layout.cellSize * 0.5),
+          toY(cz - layout.cellSize * 0.5),
+          cellPx + 0.5,
+          cellPx + 0.5
+        );
+      }
+    }
+
+    ctx.fillStyle = "#64748b";
+    ctx.fillRect(0, seawallY - 1, RADAR_CANVAS_SIZE, 2);
+
+    ctx.fillStyle = "#475569";
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1;
+    for (const b of layout.buildings) {
+      if (b.destroyed) continue;
+      const rx = toX(b.cx + b.halfW);
+      const ry = toY(b.cz - b.halfD);
+      const rw = b.width * RADAR_PX_PER_M;
+      const rh = b.depth * RADAR_PX_PER_M;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
+    }
+  }
+
+  private updateRadarHud(
+    player: ICharacter,
+    botChar: ICharacter | undefined,
+    camRight: Vector3,
+    camForward: Vector3
+  ): void {
+    const mapEl = this.radarMapCanvas;
+    if (mapEl) {
+      const half = RADAR_CANVAS_SIZE * 0.5;
+      const pxc = half - player.position.x * RADAR_PX_PER_M;
+      const pyc = half + (player.position.z - RADAR_WORLD_CENTER_Z) * RADAR_PX_PER_M;
+      const theta = Math.atan2(camForward.x, -camForward.z);
+      mapEl.style.transform = `rotate(${theta.toFixed(4)}rad) translate3d(${(-pxc).toFixed(1)}px, ${(-pyc).toFixed(1)}px, 0)`;
+    }
+
+    const enemyDot = this.radarEnemyDot;
+    if (!enemyDot) return;
+    if (!botChar || !this.combat || this.combat.botHp <= 0) {
+      if (enemyDot.style.display !== "none") enemyDot.style.display = "none";
+      return;
+    }
+
+    const dx = botChar.position.x - player.position.x;
+    const dz = botChar.position.z - player.position.z;
+    let sx = (dx * camRight.x + dz * camRight.z) * RADAR_PX_PER_M;
+    let sy = -(dx * camForward.x + dz * camForward.z) * RADAR_PX_PER_M;
+    const dist = Math.hypot(sx, sy);
+    if (dist > this.radarRadiusPx) {
+      const clampScale = this.radarRadiusPx / dist;
+      sx *= clampScale;
+      sy *= clampScale;
+    }
+    enemyDot.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+    if (enemyDot.style.display !== "block") enemyDot.style.display = "block";
   }
 
   private setPaused(paused: boolean): void {
@@ -777,6 +890,7 @@ export class GameArenaScreen implements IGameScreen {
       outHitPos.copyFrom(worldHit.hitPos);
       if (worldHit.kind === "building" && worldHit.building) {
         const collapsed = this.world?.damageMissileBuilding(worldHit.building, 95) ?? false;
+        if (collapsed) this.renderRadarMap();
         this.cameraTrauma = Math.min(1.9, this.cameraTrauma + (collapsed ? 0.70 : 0.25));
       }
       return true;
@@ -802,6 +916,7 @@ export class GameArenaScreen implements IGameScreen {
     }
     if (buildingDist < 620) {
       const res = this.world?.applyBeamDamage(muzzlePos, aimDir, 260);
+      if (res?.collapsed) this.renderRadarMap();
       const dist = res?.hitDist ?? buildingDist;
       attacker.setActiveBeamLength?.(dist);
       return { hitDist: dist, hitEnemy: false, collapsed: res?.collapsed ?? false };
@@ -905,6 +1020,7 @@ export class GameArenaScreen implements IGameScreen {
     try {
       this.world?.dispose();
       this.world = await HarborWorld.createAsync(this.scene);
+      this.renderRadarMap();
 
       const player = this.characterManager.player;
       if (player) {
