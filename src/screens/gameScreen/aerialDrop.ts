@@ -316,6 +316,16 @@ export class AerialDropSequence {
     return true;
   }
 
+  public skip(player: ICharacter): void {
+    this.stage = "done";
+    player.position.set(0, SEABED_Y, DROP_Z);
+    player.rotation.y = 0;
+    player.setMode?.("idle");
+    for (const c of this.cables) c.setEnabled(false);
+    for (const spot of this.chopperLights) spot.intensity = 0;
+    for (const root of this.rootNodes) root.setEnabled(false);
+  }
+
   public dispose(): void {
     for (const l of this.chopperLights) l.dispose();
     this.chopperLights.length = 0;

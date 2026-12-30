@@ -83,15 +83,15 @@ export class ObsidianFury implements ICharacter {
       tuned.add(mat);
 
       if (mat.name === OBSIDIAN_MATERIALS.BLADE) {
-        mat.metallic = 0.30;
-        mat.roughness = 0.42;
-        mat.environmentIntensity = 0.50;
-        mat.directIntensity = 0.90;
+        mat.metallic = 0.48;
+        mat.roughness = 0.32;
+        mat.environmentIntensity = 0.82;
+        mat.directIntensity = 1.05;
       } else {
-        mat.metallic = 0.22;
-        mat.roughness = 0.48;
-        mat.environmentIntensity = 0.45;
-        mat.directIntensity = 0.85;
+        mat.metallic = 0.38;
+        mat.roughness = 0.36;
+        mat.environmentIntensity = 0.78;
+        mat.directIntensity = 1.05;
         maskPromises.push(this.applyOrangeVentEmissiveMask(mat));
       }
     }

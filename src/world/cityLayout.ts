@@ -1,4 +1,8 @@
 import {
+  BUILDING_VARIANT_SPECS,
+  type BuildingVariantId,
+} from "./buildingKitMetaData";
+import {
   GRID_CELL_SIZE,
   GRID_COLS,
   GRID_ROWS,
@@ -14,13 +18,21 @@ export interface IBuildingData {
   readonly col: number;
   readonly cx: number;
   readonly cz: number;
+  /** World-space AABB width along X (matches rotated footprint) */
   readonly width: number;
+  /** World-space AABB depth along Z (matches rotated footprint) */
   readonly depth: number;
+  /** Unrotated local X scale for thin-instance composition */
+  readonly modelWidth: number;
+  /** Unrotated local Z scale for thin-instance composition */
+  readonly modelDepth: number;
+  readonly rotY: number;
   readonly halfW: number;
   readonly halfD: number;
   readonly baseY: number;
   readonly height: number;
   readonly archetype: BuildingArchetype;
+  readonly variantId: BuildingVariantId;
   instanceIndex: number;
   hp: number;
   readonly maxHp: number;
@@ -147,52 +159,109 @@ export function createCityLayout(seed?: number): ICityLayout {
   );
 
   let nextId = 0;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      if (grid[r][c] !== 0) continue;
+  const pickHeight = (variantId: BuildingVariantId, avgRow: number): number => {
+    const spec = BUILDING_VARIANT_SPECS[variantId];
+    // Weight front harbor rows toward medium heights while keeping every tower >= 90m (~1x Jaeger)
+    const rowT = Math.max(0, Math.min(1, avgRow / Math.max(1, rows - 2)));
+    const t = Math.min(1, Math.max(0, rnd() * 0.72 + rowT * 0.28));
+    return Math.round(spec.minHeight + (spec.maxHeight - spec.minHeight) * t);
+  };
 
-      let archetype: BuildingArchetype;
-      if (r <= 2) {
-        archetype = rnd() > 0.35 ? "low" : "mid";
-      } else if (r <= 5) {
-        archetype = rnd() > 0.30 ? "mid" : "high";
+  const addBuilding = (
+    variantId: BuildingVariantId,
+    cells: ReadonlyArray<[number, number]>,
+    rotY: number
+  ): void => {
+    const spec = BUILDING_VARIANT_SPECS[variantId];
+    let sumR = 0;
+    let sumC = 0;
+    for (const [rr, cc] of cells) {
+      sumR += rr;
+      sumC += cc;
+    }
+    const avgRow = sumR / cells.length;
+    const avgCol = sumC / cells.length;
+
+    const quarterTurns = Math.round(rotY / (Math.PI * 0.5)) & 3;
+    const swapped = quarterTurns === 1 || quarterTurns === 3;
+    const modelWidth = spec.shortFootprint;
+    const modelDepth = spec.longFootprint;
+    const width = swapped ? modelDepth : modelWidth;
+    const depth = swapped ? modelWidth : modelDepth;
+    const height = pickHeight(variantId, avgRow);
+    const archetype: BuildingArchetype = height >= 122 ? "high" : "mid";
+    const maxHp = variantId === "modern" ? 260 : 185;
+
+    const building: IBuildingData = {
+      id: nextId++,
+      row: cells[0][0],
+      col: cells[0][1],
+      cx: originX + avgCol * cellSize,
+      cz: originZ - avgRow * cellSize,
+      width,
+      depth,
+      modelWidth,
+      modelDepth,
+      rotY,
+      halfW: width * 0.5,
+      halfD: depth * 0.5,
+      baseY: SEAWALL_DECK_Y,
+      height,
+      archetype,
+      variantId,
+      instanceIndex: -1,
+      hp: maxHp,
+      maxHp,
+      destroyed: false,
+    };
+    buildings.push(building);
+    for (const [rr, cc] of cells) {
+      buildingAt[rr][cc] = building;
+    }
+  };
+
+  // Place modern_building.glb on 2x1 / 1x2 spans for natural proportions;
+  // leave unmatched single cells as open concrete plaza pads.
+  for (let br = 1; br + 1 < rows; br += 3) {
+    for (let bc = 1; bc + 1 < cols; bc += 3) {
+      const cellsOccupied = [
+        grid[br][bc] === 0,
+        grid[br][bc + 1] === 0,
+        grid[br + 1][bc] === 0,
+        grid[br + 1][bc + 1] === 0,
+      ];
+      const count = cellsOccupied.filter(Boolean).length;
+      if (count === 0) continue;
+
+      if (count === 4) {
+        const horiz = rnd() < 0.5;
+        if (horiz) {
+          addBuilding("modern", [[br, bc], [br, bc + 1]], rnd() < 0.5 ? Math.PI * 0.5 : Math.PI * 1.5);
+          addBuilding("modern", [[br + 1, bc], [br + 1, bc + 1]], rnd() < 0.5 ? Math.PI * 0.5 : Math.PI * 1.5);
+        } else {
+          addBuilding("modern", [[br, bc], [br + 1, bc]], rnd() < 0.5 ? 0 : Math.PI);
+          addBuilding("modern", [[br, bc + 1], [br + 1, bc + 1]], rnd() < 0.5 ? 0 : Math.PI);
+        }
+      } else if (count === 2) {
+        if (cellsOccupied[0] && cellsOccupied[1]) {
+          addBuilding("modern", [[br, bc], [br, bc + 1]], rnd() < 0.5 ? Math.PI * 0.5 : Math.PI * 1.5);
+        } else if (cellsOccupied[2] && cellsOccupied[3]) {
+          addBuilding("modern", [[br + 1, bc], [br + 1, bc + 1]], rnd() < 0.5 ? Math.PI * 0.5 : Math.PI * 1.5);
+        } else if (cellsOccupied[0] && cellsOccupied[2]) {
+          addBuilding("modern", [[br, bc], [br + 1, bc]], rnd() < 0.5 ? 0 : Math.PI);
+        } else {
+          addBuilding("modern", [[br, bc + 1], [br + 1, bc + 1]], rnd() < 0.5 ? 0 : Math.PI);
+        }
       } else {
-        archetype = rnd() > 0.25 ? "high" : "mid";
+        for (const [rr, cc] of [
+          [br, bc],
+          [br, bc + 1],
+          [br + 1, bc],
+          [br + 1, bc + 1],
+        ] as const) {
+          if (grid[rr][cc] === 0) grid[rr][cc] = 2;
+        }
       }
-
-      const width = archetype === "low" ? 38 : archetype === "mid" ? 42 : 44;
-      const depth = width;
-      const height = archetype === "low" ? 76 : archetype === "mid" ? 98 : 148;
-      const maxHp = archetype === "low" ? 120 : archetype === "mid" ? 180 : 250;
-
-      // Nudge paired cells slightly toward each other so side-by-side blocks look dense like a city block
-      const hasLeft = c > 0 && grid[r][c - 1] === 0;
-      const hasRight = c + 1 < cols && grid[r][c + 1] === 0;
-      const hasFront = r > 0 && grid[r - 1][c] === 0;
-      const hasBack = r + 1 < rows && grid[r + 1][c] === 0;
-      const shiftX = (hasRight && !hasLeft ? 2.5 : 0) + (hasLeft && !hasRight ? -2.5 : 0);
-      const shiftZ = (hasFront && !hasBack ? 2.5 : 0) + (hasBack && !hasFront ? -2.5 : 0);
-
-      const building: IBuildingData = {
-        id: nextId++,
-        row: r,
-        col: c,
-        cx: originX + c * cellSize + shiftX,
-        cz: originZ - r * cellSize + shiftZ,
-        width,
-        depth,
-        halfW: width * 0.5,
-        halfD: depth * 0.5,
-        baseY: SEAWALL_DECK_Y,
-        height,
-        archetype,
-        instanceIndex: -1,
-        hp: maxHp,
-        maxHp,
-        destroyed: false,
-      };
-      buildings.push(building);
-      buildingAt[r][c] = building;
     }
   }
 

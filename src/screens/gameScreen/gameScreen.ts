@@ -8,7 +8,10 @@ import { Ray } from "@babylonjs/core/Culling/ray";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { Light } from "@babylonjs/core/Lights/light";
+import { SpotLight } from "@babylonjs/core/Lights/spotLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
+import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration";
 
 import { CharacterManager, type CharacterId } from "../../characters/characterManager";
 import type { ICharacter } from "../../characters/common/types";
@@ -133,6 +136,9 @@ export class GameArenaScreen implements IGameScreen {
   private readonly forwardUnit: Vector3 = new Vector3(0, 0, 1);
   private reticleEl: HTMLElement | null = null;
   private heroLight: DirectionalLight | null = null;
+  private moonLight: DirectionalLight | null = null;
+  private searchLights: SpotLight[] = [];
+  private glowLayer: GlowLayer | null = null;
   private stormSky: StormSky | null = null;
   private resizeObserver: Observer<AbstractEngine> | null = null;
   private beamImpactLocked: boolean = false;
@@ -193,9 +199,10 @@ export class GameArenaScreen implements IGameScreen {
     this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogDensity = 0.00175;
     this.scene.fogColor = new Color3(0.025, 0.052, 0.105);
-    this.scene.imageProcessingConfiguration.toneMappingEnabled = false;
-    this.scene.imageProcessingConfiguration.contrast = 1.18;
-    this.scene.imageProcessingConfiguration.exposure = 1.05;
+    this.scene.imageProcessingConfiguration.toneMappingEnabled = true;
+    this.scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    this.scene.imageProcessingConfiguration.contrast = 1.12;
+    this.scene.imageProcessingConfiguration.exposure = 1.08;
   }
 
   public async init(): Promise<void> {
@@ -222,7 +229,10 @@ export class GameArenaScreen implements IGameScreen {
   public update(deltaTime: number): void {
     this.updateFps(deltaTime);
     if (this.isPaused) return;
-    this.stormSky?.update(deltaTime);
+    const lightning = this.stormSky?.update(deltaTime) ?? 0;
+    if (this.moonLight) {
+      this.moonLight.intensity = 1.10 + lightning * 1.45;
+    }
     if (this.world) {
       this.world.update(deltaTime);
     }
@@ -242,22 +252,7 @@ export class GameArenaScreen implements IGameScreen {
         this.cameraTrauma = Math.max(0, this.cameraTrauma - deltaTime * 3.5);
       }
       if (!stillDropping) {
-        this.preferredRadius = DEFAULT_TPS_RADIUS;
-        this.cameraTrauma = 0;
-        this.cameraOccluded = false;
-        this.springBlocked = false;
-        this.cameraTransitionTimer = 0;
-        this.camera.alpha = Math.PI / 2;
-        this.camera.beta = DEFAULT_TPS_BETA;
-        this.camera.radius = DEFAULT_TPS_RADIUS;
-        this.baseCameraTarget.set(player.position.x - BACK_OFFSET_RIGHT, player.position.y + BACK_PIVOT_UP, player.position.z);
-        this.camera.target.copyFrom(this.baseCameraTarget);
-        // Keep aerialDrop lights/meshes disabled until screen dispose so frozen city materials never rebind
-        this.completedDrop = this.aerialDrop;
-        this.aerialDrop = null;
-        document.body.classList.remove("cinematic-intro");
-        this.camera.attachControl(this.canvas, true);
-        this.syncCombatHud();
+        this.finishAerialDrop(player);
       }
       return;
     }
@@ -347,6 +342,7 @@ export class GameArenaScreen implements IGameScreen {
       }
 
       this.characterManager.update(deltaTime);
+      this.updateSearchLight(player);
       const botChar = this.enemyBot?.bot;
 
       if (matchActive) {
@@ -420,7 +416,7 @@ export class GameArenaScreen implements IGameScreen {
         this.springRay.length = this.preferredRadius + 3;
         const hit = this.scene.pickWithRay(
           this.springRay,
-          (m) => m === buildingMeshes[0] || m === buildingMeshes[1] || m === buildingMeshes[2]
+          (m) => buildingMeshes.includes(m as typeof buildingMeshes[number])
         );
         if (hit?.hit && hit.distance < this.preferredRadius) {
           this.camera.radius = Math.max(this.camera.lowerRadiusLimit ?? 24, hit.distance - 3);
@@ -505,11 +501,30 @@ export class GameArenaScreen implements IGameScreen {
     moonLight.position = new Vector3(80, 180, 100);
     moonLight.intensity = 1.10;
     moonLight.diffuse = new Color3(0.58, 0.76, 0.98);
+    this.moonLight = moonLight;
 
     const rimLight = new DirectionalLight("stormRim", new Vector3(0.85, -0.45, 0.65).normalize(), this.scene);
     rimLight.position = new Vector3(-120, 100, -110);
     rimLight.intensity = 0.75;
     rimLight.diffuse = new Color3(0.28, 0.60, 0.95);
+
+    // Twin shoulder-mounted Jaeger spotlights (created BEFORE world materials freeze at maxSimultaneousLights = 5)
+    for (const side of ["left", "right"] as const) {
+      const spot = new SpotLight(
+        `jaegerSearchLight_${side}`,
+        new Vector3(side === "left" ? -9 : 9, 62, 12),
+        new Vector3(0, -0.14, -1).normalize(),
+        Math.PI / 3.2,
+        2.0,
+        this.scene
+      );
+      spot.falloffType = Light.FALLOFF_STANDARD;
+      spot.diffuse = new Color3(0.92, 0.96, 1.0);
+      spot.specular = new Color3(0.55, 0.62, 0.72);
+      spot.range = 420;
+      spot.intensity = 2.8;
+      this.searchLights.push(spot);
+    }
 
     // Dedicated Jaeger key/fill so PBR armor stays legible without brightening the night city
     const heroLight = new DirectionalLight("heroKeyFill", new Vector3(-0.30, -0.65, -1.0).normalize(), this.scene);
@@ -525,8 +540,9 @@ export class GameArenaScreen implements IGameScreen {
       mainTextureFixedSize: 128,
       blurKernelSize: 6,
     });
-    glow.intensity = 1.15;
+    glow.intensity = 1.05;
     glow.setExcludedByDefault(true);
+    this.glowLayer = glow;
     this.characterManager.setGlowLayer(glow);
   }
 
@@ -751,6 +767,16 @@ export class GameArenaScreen implements IGameScreen {
     if (btnPunch) btnPunch.onclick = () => {
       if (this.combat?.matchResult === "playing") this.characterManager.triggerAction("attack");
     };
+    const btnSkipIntro = document.getElementById("btn-skip-intro");
+    if (btnSkipIntro) {
+      btnSkipIntro.onclick = () => {
+        const player = this.characterManager.player;
+        if (!this.aerialDrop || !player) return;
+        this.aerialDrop.skip(player);
+        this.finishAerialDrop(player);
+      };
+    }
+
     const btnNextFight = document.getElementById("btn-next-fight");
     const btnExitArena = document.getElementById("btn-exit-arena");
     if (btnNextFight) btnNextFight.onclick = () => void this.resetFight();
@@ -917,6 +943,47 @@ export class GameArenaScreen implements IGameScreen {
     }
     enemyDot.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
     if (enemyDot.style.display !== "block") enemyDot.style.display = "block";
+  }
+
+  private updateSearchLight(player: ICharacter): void {
+    if (this.searchLights.length === 0) return;
+
+    const yaw = player.rotation.y;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const rx = fz;
+    const rz = -fx;
+
+    // Twin left/right shoulder spotlights projecting strictly forward like flashlights
+    for (let i = 0; i < this.searchLights.length; i++) {
+      const sign = i === 0 ? -1 : 1;
+      const spot = this.searchLights[i];
+      spot.position.set(
+        player.position.x + rx * (9.0 * sign) + fx * 6.0,
+        player.position.y + 62.0,
+        player.position.z + rz * (9.0 * sign) + fz * 6.0
+      );
+      spot.direction.set(fx, -0.14, fz).normalize();
+    }
+  }
+
+  private finishAerialDrop(player: ICharacter): void {
+    this.preferredRadius = DEFAULT_TPS_RADIUS;
+    this.cameraTrauma = 0;
+    this.cameraOccluded = false;
+    this.springBlocked = false;
+    this.cameraTransitionTimer = 0;
+    this.camera.alpha = Math.PI / 2;
+    this.camera.beta = DEFAULT_TPS_BETA;
+    this.camera.radius = DEFAULT_TPS_RADIUS;
+    this.baseCameraTarget.set(player.position.x - BACK_OFFSET_RIGHT, player.position.y + BACK_PIVOT_UP, player.position.z);
+    this.camera.target.copyFrom(this.baseCameraTarget);
+    // Keep aerialDrop lights/meshes disabled until screen dispose so frozen city materials never rebind
+    this.completedDrop = this.aerialDrop;
+    this.aerialDrop = null;
+    document.body.classList.remove("cinematic-intro");
+    this.camera.attachControl(this.canvas, true);
+    this.syncCombatHud();
   }
 
   private setPaused(paused: boolean): void {
@@ -1216,6 +1283,7 @@ export class GameArenaScreen implements IGameScreen {
       "btn-walk",
       "btn-turn",
       "btn-punch",
+      "btn-skip-intro",
       "btn-next-fight",
       "btn-exit-arena",
       "btn-pause-arena",
@@ -1242,6 +1310,8 @@ export class GameArenaScreen implements IGameScreen {
       this.world.dispose();
       this.world = null;
     }
+    for (const spot of this.searchLights) spot.dispose();
+    this.searchLights = [];
     this.heroLight?.dispose();
     this.stormSky?.dispose();
     this.stormSky = null;

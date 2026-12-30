@@ -1,4 +1,5 @@
 import "@babylonjs/core/Meshes/thinInstanceMesh";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import type { Scene } from "@babylonjs/core/scene";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -81,7 +82,7 @@ export class CityGridManager {
       m.freezeWorldMatrix();
     }
     for (const mat of this.materials) {
-      if ("maxSimultaneousLights" in mat) (mat as StandardMaterial).maxSimultaneousLights = 3;
+      if ("maxSimultaneousLights" in mat) (mat as StandardMaterial).maxSimultaneousLights = 5;
       if (mat !== this.beaconMaterial && mat !== this.waterMaterial) {
         mat.freeze();
       }
@@ -174,13 +175,15 @@ export class CityGridManager {
     deck.position.set(0, SEAWALL_DECK_Y, -345);
 
     const { albedoTex, bumpTex } = this.createWetAsphaltTextures(scene);
+    const puddleSpec = this.createWetPuddleSpecularTexture(scene);
     const deckMat = new StandardMaterial("cityDeckMat", scene);
     deckMat.diffuseTexture = albedoTex;
     deckMat.bumpTexture = bumpTex;
     deckMat.bumpTexture.level = 0.26;
+    deckMat.specularTexture = puddleSpec;
     deckMat.diffuseColor = new Color3(0.95, 0.98, 1.0);
-    deckMat.specularColor = new Color3(0.14, 0.17, 0.22);
-    deckMat.specularPower = 56;
+    deckMat.specularColor = new Color3(0.42, 0.48, 0.58);
+    deckMat.specularPower = 72;
     deck.material = deckMat;
     this.track(deck, deckMat);
   }
@@ -247,18 +250,36 @@ export class CityGridManager {
     poleBase.material = poleMat;
     this.track(poleBase, poleMat);
 
-    const headBase = MeshBuilder.CreateBox("streetLampHead", { width: 1.8, height: 0.45, depth: 0.9 }, scene);
+    const headBase = MeshBuilder.CreateBox("streetLampHead", { width: 2.2, height: 0.55, depth: 1.1 }, scene);
     const headMat = new StandardMaterial("streetLampHeadMat", scene);
-    headMat.diffuseColor = new Color3(1.0, 0.85, 0.62);
-    headMat.emissiveColor = new Color3(0.85, 0.64, 0.34);
+    headMat.disableLighting = true;
+    headMat.diffuseColor = new Color3(1.0, 0.90, 0.68);
+    headMat.emissiveColor = new Color3(1.0, 0.80, 0.46);
     headBase.material = headMat;
     this.track(headBase, headMat);
+
+    // Soft additive amber pools projected onto the wet asphalt under each streetlamp (zero shader lights)
+    const poolTex = this.createLampPoolTexture(scene);
+    const poolBase = MeshBuilder.CreateGround("streetLampPool", { width: 28, height: 28, subdivisions: 1 }, scene);
+    const poolMat = new StandardMaterial("streetLampPoolMat", scene);
+    poolMat.disableLighting = true;
+    poolMat.diffuseColor = Color3.Black();
+    poolMat.specularColor = Color3.Black();
+    poolMat.emissiveTexture = poolTex;
+    poolMat.opacityTexture = poolTex;
+    poolMat.alpha = 0.72;
+    poolMat.alphaMode = Constants.ALPHA_ADD;
+    poolMat.zOffset = -6;
+    poolMat.zOffsetUnits = -6;
+    poolBase.material = poolMat;
+    this.track(poolBase, poolMat);
 
     const yellowMatrices: number[] = [];
     const edgeMatrices: number[] = [];
     const crosswalkMatrices: number[] = [];
     const poleMatrices: number[] = [];
     const headMatrices: number[] = [];
+    const poolMatrices: number[] = [];
     const qRot90 = Quaternion.RotationYawPitchRoll(Math.PI / 2, 0, 0);
     const unitScale = new Vector3(1, 1, 1);
     const halfCell = layout.cellSize * 0.5;
@@ -301,6 +322,7 @@ export class CityGridManager {
               const px = cx + side * (halfCell - 2.0);
               pushMat(poleMatrices, px, SEAWALL_DECK_Y + 7.0, cz, qIdentity);
               pushMat(headMatrices, px - side * 1.1, SEAWALL_DECK_Y + 13.8, cz, qIdentity);
+              pushMat(poolMatrices, px - side * 3.0, SEAWALL_DECK_Y + 0.18, cz, qIdentity);
             }
           }
         } else if (isEwCorridor) {
@@ -317,6 +339,7 @@ export class CityGridManager {
               const pz = cz + side * (halfCell - 2.0);
               pushMat(poleMatrices, cx, SEAWALL_DECK_Y + 7.0, pz, qRot90);
               pushMat(headMatrices, cx, SEAWALL_DECK_Y + 13.8, pz - side * 1.1, qRot90);
+              pushMat(poolMatrices, cx, SEAWALL_DECK_Y + 0.18, pz - side * 3.0, qRot90);
             }
           }
         } else if (isJunction) {
@@ -367,6 +390,7 @@ export class CityGridManager {
     bindOrHide(crosswalkBase, crosswalkMatrices);
     bindOrHide(poleBase, poleMatrices);
     bindOrHide(headBase, headMatrices);
+    bindOrHide(poolBase, poolMatrices);
   }
 
   private createDockContainers(scene: Scene): void {
@@ -449,6 +473,70 @@ export class CityGridManager {
       const flash = Math.sin(this.time * 5.0) > 0.2 ? 1.0 : 0.08;
       this.beaconMaterial.emissiveColor.set(flash * 0.95, flash * 0.12, flash * 0.12);
     }
+  }
+
+  private createWetPuddleSpecularTexture(scene: Scene): DynamicTexture {
+    const size = 256;
+    const tex = new DynamicTexture("roadPuddleSpecTex", size, scene, true);
+    const ctx = tex.getContext();
+    ctx.fillStyle = "rgb(42, 46, 52)";
+    ctx.fillRect(0, 0, size, size);
+
+    // Low-frequency smooth rain puddles catching moonlight, streetlamp & window reflections
+    let seed = 3307;
+    const rnd = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+    for (let i = 0; i < 28; i++) {
+      const cx = rnd() * size;
+      const cy = rnd() * size;
+      const rx = 18 + rnd() * 44;
+      const ry = 14 + rnd() * 34;
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          const px = cx + ox;
+          const py = cy + oy;
+          if (px + rx < 0 || px - rx > size || py + ry < 0 || py - ry > size) continue;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.scale(1, ry / rx);
+          const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, rx);
+          grad.addColorStop(0.0, "rgba(215, 226, 242, 0.85)");
+          grad.addColorStop(0.55, "rgba(145, 160, 180, 0.45)");
+          grad.addColorStop(1.0, "rgba(42, 46, 52, 0.0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, 0, rx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+    tex.update();
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = 24;
+    tex.vScale = 12;
+    this.textures.push(tex);
+    return tex;
+  }
+
+  private createLampPoolTexture(scene: Scene): DynamicTexture {
+    const size = 128;
+    const tex = new DynamicTexture("streetLampPoolTex", size, scene, false);
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, size, size);
+    const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 6, size * 0.5, size * 0.5, size * 0.48);
+    grad.addColorStop(0.0, "rgba(255, 214, 138, 1.0)");
+    grad.addColorStop(0.42, "rgba(235, 162, 74, 0.52)");
+    grad.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    tex.update();
+    tex.hasAlpha = true;
+    this.textures.push(tex);
+    return tex;
   }
 
   private createWaterNormalTexture(scene: Scene): DynamicTexture {

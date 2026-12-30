@@ -192,6 +192,44 @@ body.cinematic-intro #radar-hud,
 body.cinematic-intro #pc-controls-hud {
   display: none;
 }
+#btn-skip-intro {
+  display: none;
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 30;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 20px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: none;
+  background: linear-gradient(135deg, #cbd5e1, #334155 48%, #64748b);
+  clip-path: polygon(8px 0%, 100% 0%, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0% 100%, 0% 8px);
+  color: #e2e8f0;
+  filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.75));
+  cursor: pointer;
+}
+#btn-skip-intro::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  z-index: -1;
+  background: linear-gradient(#1e293b, #0f172a);
+  clip-path: polygon(6.5px 0%, 100% 0%, 100% calc(100% - 6.5px), calc(100% - 6.5px) 100%, 0% 100%, 0% 6.5px);
+}
+#btn-skip-intro:hover {
+  background: linear-gradient(135deg, #e2e8f0, #475569 48%, #94a3b8);
+  color: #ffffff;
+}
+#btn-skip-intro:hover::before {
+  background: linear-gradient(#334155, #1e293b);
+}
+body.cinematic-intro #btn-skip-intro {
+  display: inline-flex;
+}
 #pause-modal.is-controls {
   width: min(460px, 92vw);
 }
@@ -469,6 +507,12 @@ body.mobile-layout #radar-hud {
   height: 92px;
   padding: 3px;
 }
+body.mobile-layout #btn-skip-intro {
+  top: 10px;
+  right: 10px;
+  padding: 8px 14px;
+  font-size: 11px;
+}
 body.mobile-layout .hp-hud-row {
   font-size: 9px;
   letter-spacing: 0.03em;
@@ -539,6 +583,12 @@ body.mobile-layout .pause-actions button {
     width: 92px;
     height: 92px;
     padding: 3px;
+  }
+  #btn-skip-intro {
+    top: 10px;
+    right: 10px;
+    padding: 8px 14px;
+    font-size: 11px;
   }
   .hp-hud-row {
     font-size: 9px;

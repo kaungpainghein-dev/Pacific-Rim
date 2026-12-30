@@ -2,10 +2,11 @@ import type { Scene } from "@babylonjs/core/scene";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { ParticleSystem } from "@babylonjs/core/Particles/particleSystem";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
-import { Color3 } from "@babylonjs/core/Maths/math";
+import { Color3, Color4, Vector3 } from "@babylonjs/core/Maths/math";
 
 /**
  * Procedural night skybox: 2K starry sky dome, cratered Moon + halo, and drifting storm clouds.
@@ -15,13 +16,20 @@ export class StormSky {
   private readonly moonHalo: Mesh;
   private readonly moonDisc: Mesh;
   private readonly cloudDeck: Mesh;
+  private readonly cloudMat: StandardMaterial;
   private readonly mistLayers: Mesh[] = [];
   private readonly materials: StandardMaterial[] = [];
   private readonly textures: DynamicTexture[] = [];
   private readonly cloudTex: DynamicTexture;
   private readonly mistTex: DynamicTexture;
+  private readonly rainEmitterPos: Vector3 = new Vector3(0, 60, 0);
+  private readonly rainSystem: ParticleSystem;
+  private readonly scene: Scene;
+  private lightningCooldown: number = 11.0;
+  private lightningTimer: number = 0;
 
   constructor(scene: Scene) {
+    this.scene = scene;
     const skyTex = this.createStarryDomeTexture(scene);
     const dome = MeshBuilder.CreateSphere(
       "stormSkyDome",
@@ -88,26 +96,31 @@ export class StormSky {
     cloudMat.emissiveTexture = this.cloudTex;
     cloudMat.opacityTexture = this.cloudTex;
     cloudMat.backFaceCulling = false;
-    cloudMat.alpha = 0.88;
+    cloudMat.alpha = 0.55;
+    cloudMat.emissiveColor = new Color3(0.26, 0.34, 0.46);
     cloudMat.alphaMode = Constants.ALPHA_COMBINE;
 
-    const cloudDeck = MeshBuilder.CreateSphere(
+    // Flat overhead cloud plane eliminates equirectangular sphere pole pinching; fog dissolves its outer edge seamlessly
+    const cloudDeck = MeshBuilder.CreateGround(
       "stormCloudDeck",
-      { diameter: 2040, segments: 20, sideOrientation: Mesh.BACKSIDE },
+      { width: 3200, height: 3200, subdivisions: 1 },
       scene
     );
+    cloudDeck.position.set(0, 560, -180);
     cloudDeck.material = cloudMat;
-    cloudDeck.applyFog = false;
+    cloudDeck.applyFog = true;
     cloudDeck.isPickable = false;
     cloudDeck.freezeWorldMatrix();
     this.cloudDeck = cloudDeck;
+    this.cloudMat = cloudMat;
     this.materials.push(cloudMat);
 
-    // Soft low-lying sea & avenue mist veils drifting past Jaeger legs and building bases
+    // Soft low-lying sea & mid-tower mist veils drifting past Jaeger legs and skyscraper silhouettes
     this.mistTex = this.createMistVeilTexture(scene);
     const mistSpecs = [
       { y: 17.5, z: -150, w: 980, d: 680, alpha: 0.22 },
       { y: 34.0, z: -260, w: 1050, d: 720, alpha: 0.14 },
+      { y: 74.0, z: -320, w: 1180, d: 820, alpha: 0.08 },
     ];
     mistSpecs.forEach((spec, idx) => {
       const mistMat = new StandardMaterial(`harborMistMat_${idx}`, scene);
@@ -132,11 +145,81 @@ export class StormSky {
       this.mistLayers.push(mist);
       this.materials.push(mistMat);
     });
+
+    // Camera-following rain volume (single draw call, angled streaks matching storm drift)
+    const rainTex = this.createRainStreakTexture(scene);
+    const rain = new ParticleSystem("harborRain", 800, scene);
+    rain.particleTexture = rainTex;
+    rain.emitter = this.rainEmitterPos;
+    rain.minEmitBox = new Vector3(-120, 48, -120);
+    rain.maxEmitBox = new Vector3(120, 68, 120);
+    rain.color1 = new Color4(0.68, 0.80, 0.96, 0.30);
+    rain.color2 = new Color4(0.54, 0.68, 0.88, 0.22);
+    rain.colorDead = new Color4(0.45, 0.58, 0.78, 0.0);
+    rain.minSize = 2.6;
+    rain.maxSize = 4.8;
+    rain.minScaleX = 0.05;
+    rain.maxScaleX = 0.09;
+    rain.minScaleY = 1.0;
+    rain.maxScaleY = 1.7;
+    rain.minLifeTime = 0.55;
+    rain.maxLifeTime = 0.95;
+    rain.emitRate = 720;
+    rain.direction1 = new Vector3(18, -145, -10);
+    rain.direction2 = new Vector3(26, -175, 10);
+    rain.minEmitPower = 1.0;
+    rain.maxEmitPower = 1.35;
+    rain.updateSpeed = 0.016;
+    rain.billboardMode = ParticleSystem.BILLBOARDMODE_STRETCHED;
+    rain.blendMode = ParticleSystem.BLENDMODE_STANDARD;
+    rain.start();
+    this.rainSystem = rain;
   }
 
-  public update(deltaTime: number): void {
+  public update(deltaTime: number): number {
     this.cloudTex.uOffset = (this.cloudTex.uOffset + deltaTime * 0.004) % 1;
     this.mistTex.uOffset = (this.mistTex.uOffset + deltaTime * 0.014) % 1;
+
+    const cam = this.scene.activeCamera;
+    if (cam) {
+      this.rainEmitterPos.set(cam.position.x, Math.max(20, cam.position.y), cam.position.z);
+    }
+
+    // Occasional distant storm lightning flash across cloud deck & moonlight
+    this.lightningCooldown -= deltaTime;
+    if (this.lightningCooldown <= 0) {
+      this.lightningTimer = 0.36;
+      this.lightningCooldown = 14.0 + Math.random() * 10.0;
+    }
+    let flash = 0;
+    if (this.lightningTimer > 0) {
+      this.lightningTimer = Math.max(0, this.lightningTimer - deltaTime);
+      const t = this.lightningTimer / 0.36;
+      flash = t > 0.65 ? (t - 0.65) / 0.35 : t > 0.28 && t < 0.48 ? 0.65 : t * 0.3;
+    }
+    this.cloudMat.emissiveColor.set(
+      0.26 + flash * 0.42,
+      0.34 + flash * 0.48,
+      0.46 + flash * 0.58
+    );
+    return flash;
+  }
+
+  private createRainStreakTexture(scene: Scene): DynamicTexture {
+    const tex = new DynamicTexture("harborRainStreakTex", { width: 8, height: 64 }, scene, false);
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, 8, 64);
+    const grad = ctx.createLinearGradient(0, 0, 0, 64);
+    grad.addColorStop(0.0, "rgba(210, 228, 255, 0.0)");
+    grad.addColorStop(0.25, "rgba(215, 232, 255, 0.75)");
+    grad.addColorStop(0.85, "rgba(235, 244, 255, 0.95)");
+    grad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(2, 0, 4, 64);
+    tex.update();
+    tex.hasAlpha = true;
+    this.textures.push(tex);
+    return tex;
   }
 
   private createStarryDomeTexture(scene: Scene): DynamicTexture {
@@ -163,10 +246,10 @@ export class StormSky {
 
     for (let i = 0; i < 650; i++) {
       const x = rnd() * w;
-      // Weight latitude toward mid-sky so stars don't cluster or pinch at the zenith pole
-      const uLat = 0.10 + Math.sqrt(rnd()) * 0.36;
+      // Cover full upper hemisphere including zenith so there is no empty bald spot overhead
+      const uLat = Math.acos(1 - rnd() * 0.96) / Math.PI;
       const y = uLat * h;
-      const sinTheta = Math.max(0.25, Math.sin(uLat * Math.PI));
+      const sinTheta = Math.max(0.22, Math.sin(uLat * Math.PI));
       const horizonFade = 1 - Math.max(0, (y - h * 0.30) / (h * 0.16));
       const radius = 0.6 + rnd() * 1.1;
       const alpha = (0.35 + rnd() * 0.65) * horizonFade;
@@ -263,51 +346,50 @@ export class StormSky {
     const ctx = tex.getContext();
     ctx.clearRect(0, 0, w, h);
 
-    // Seamless storm cloud clusters in upper sky fading smoothly before the horizon
+    // Tileable storm cloud clusters wrapping both horizontally and vertically for the flat overhead plane
     let seed = 6104;
     const rnd = () => {
       seed = (seed * 9301 + 49297) % 233280;
       return seed / 233280;
     };
 
-    for (let i = 0; i < 95; i++) {
+    for (let i = 0; i < 120; i++) {
       const cx = rnd() * w;
-      const ry = 18 + rnd() * 34;
-      const minCy = h * 0.14 + ry;
-      const maxCy = h * 0.44 - ry;
-      const cy = minCy + rnd() * Math.max(20, maxCy - minCy);
-      const rx = 50 + rnd() * 90;
-      const rim = rnd() > 0.55;
-      const innerColor = rim ? "48, 72, 108" : "20, 32, 54";
-      const zenithFade = Math.max(0, Math.min(1, (cy - minCy) / (h * 0.08)));
-      const horizonFade = Math.max(0, Math.min(1, (maxCy - cy) / (h * 0.14)));
-      const alpha = (0.28 + rnd() * 0.34) * zenithFade * horizonFade;
+      const cy = rnd() * h;
+      const rx = 55 + rnd() * 110;
+      const ry = 35 + rnd() * 75;
+      const rim = rnd() > 0.62;
+      const innerColor = rim ? "42, 64, 96" : "18, 28, 48";
+      const alpha = 0.24 + rnd() * 0.28;
 
-      // Wrap across horizontal seam (u=0..1) so dome rotation stays seamless
       for (const ox of [-w, 0, w]) {
         const px = cx + ox;
         if (px + rx < 0 || px - rx > w) continue;
-        ctx.save();
-        ctx.translate(px, cy);
-        ctx.scale(1, ry / rx);
-        const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, rx);
-        grad.addColorStop(0, `rgba(${innerColor}, ${alpha.toFixed(2)})`);
-        grad.addColorStop(0.55, `rgba(14, 24, 44, ${(alpha * 0.65).toFixed(2)})`);
-        grad.addColorStop(1, "rgba(8, 16, 30, 0.0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(0, 0, rx, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        for (const oy of [-h, 0, h]) {
+          const py = cy + oy;
+          if (py + ry < 0 || py - ry > h) continue;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.scale(1, ry / rx);
+          const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, rx);
+          grad.addColorStop(0, `rgba(${innerColor}, ${alpha.toFixed(2)})`);
+          grad.addColorStop(0.55, `rgba(14, 24, 44, ${(alpha * 0.62).toFixed(2)})`);
+          grad.addColorStop(1, "rgba(8, 16, 30, 0.0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(0, 0, rx, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
       }
     }
 
-    // Match CreateSphere v=0 at +Y zenith (invertY=false) so clouds stay in the upper hemisphere
     tex.update(false);
     tex.hasAlpha = true;
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
-    tex.wrapV = Texture.CLAMP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
     tex.uScale = 2;
+    tex.vScale = 2;
     this.textures.push(tex);
     return tex;
   }
@@ -351,6 +433,8 @@ export class StormSky {
   }
 
   public dispose(): void {
+    this.rainSystem.stop();
+    this.rainSystem.dispose(false);
     this.dome.dispose();
     this.moonHalo.dispose();
     this.moonDisc.dispose();

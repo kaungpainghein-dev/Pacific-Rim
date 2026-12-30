@@ -26,28 +26,16 @@ export class HarborWorld implements IWorldEnvironment {
   private skyline: SkylineManager;
   private traffic: TrafficManager;
 
-  constructor(
-    sceneOrParts:
-      | Scene
-      | {
-          layout: ICityLayout;
-          cityGrid: CityGridManager;
-          skyline: SkylineManager;
-          traffic: TrafficManager;
-        }
-  ) {
-    if ("cityGrid" in sceneOrParts) {
-      this.layout = sceneOrParts.layout;
-      this.cityGrid = sceneOrParts.cityGrid;
-      this.skyline = sceneOrParts.skyline;
-      this.traffic = sceneOrParts.traffic;
-    } else {
-      this.layout = createCityLayout();
-      setActiveCityLayout(this.layout);
-      this.cityGrid = new CityGridManager(sceneOrParts, this.layout);
-      this.skyline = new SkylineManager(sceneOrParts, this.layout);
-      this.traffic = new TrafficManager(sceneOrParts, this.layout);
-    }
+  constructor(parts: {
+    layout: ICityLayout;
+    cityGrid: CityGridManager;
+    skyline: SkylineManager;
+    traffic: TrafficManager;
+  }) {
+    this.layout = parts.layout;
+    this.cityGrid = parts.cityGrid;
+    this.skyline = parts.skyline;
+    this.traffic = parts.traffic;
   }
 
   /**
@@ -61,8 +49,8 @@ export class HarborWorld implements IWorldEnvironment {
     const cityGrid = new CityGridManager(scene, layout);
     await yieldFrame();
 
-    onStage?.("Skyline towers");
-    const skyline = new SkylineManager(scene, layout);
+    onStage?.("Skyline buildings");
+    const skyline = await SkylineManager.createAsync(scene, layout);
     await yieldFrame();
 
     onStage?.("City streets");
@@ -74,6 +62,10 @@ export class HarborWorld implements IWorldEnvironment {
 
   public getBuildingMeshes(): Mesh[] {
     return this.skyline.getBuildingMeshes();
+  }
+
+  public getGlowMeshes(): Mesh[] {
+    return this.skyline.getGlowMeshes();
   }
 
   public getRecommendedBotSpawn(): { x: number; y: number; z: number } {
@@ -189,6 +181,6 @@ export class HarborWorld implements IWorldEnvironment {
   }
 }
 
-export function createHarborWorld(scene: Scene): HarborWorld {
-  return new HarborWorld(scene);
+export async function createHarborWorld(scene: Scene): Promise<HarborWorld> {
+  return HarborWorld.createAsync(scene);
 }

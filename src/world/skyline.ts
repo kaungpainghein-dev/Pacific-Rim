@@ -1,16 +1,24 @@
 import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { Constants } from "@babylonjs/core/Engines/constants";
+import { ImportMeshAsync } from "@babylonjs/core/Loading/sceneLoader";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import type { Material } from "@babylonjs/core/Materials/material";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
-import { Texture } from "@babylonjs/core/Materials/Textures/texture";
-import { Vector3, Vector4, Color3, Matrix, Quaternion } from "@babylonjs/core/Maths/math";
+import { Vector3, Color3, Matrix, Quaternion } from "@babylonjs/core/Maths/math";
 import { SEAWALL_DECK_Y } from "./types";
 import {
+  BUILDING_VARIANT_IDS,
+  BUILDING_VARIANT_SPECS,
+  type BuildingVariantId,
+} from "./buildingKitMetaData";
+import {
   rayHitsBuilding3D,
-  type BuildingArchetype,
   type IBuildingData,
   type ICityLayout,
 } from "./cityLayout";
@@ -41,7 +49,7 @@ interface IDebrisChunk {
 interface ICollapseEffect {
   active: boolean;
   building: IBuildingData | null;
-  proxyMesh: Mesh;
+  proxyRoot: TransformNode;
   puffs: IDustPuff[];
   chunks: IDebrisChunk[];
   elapsed: number;
@@ -50,59 +58,75 @@ interface ICollapseEffect {
   tiltZ: number;
 }
 
+interface IVariantGroup {
+  meshes: Mesh[];
+  glowMeshes: Mesh[];
+  buffer: Float32Array;
+  count: number;
+}
+
 const COLLAPSE_POOL_SIZE = 4;
 const PUFFS_PER_COLLAPSE = 20;
 const CHUNKS_PER_COLLAPSE = 12;
 
 export class SkylineManager {
   private readonly layout: ICityLayout;
-  private lowRise: Mesh;
-  private midRise: Mesh;
-  private highRise: Mesh;
-  private rooftopMesh: Mesh;
+  private readonly variantGroups: Record<BuildingVariantId, IVariantGroup>;
+  private readonly allBuildingMeshes: Mesh[] = [];
+  private readonly glowMeshes: Mesh[] = [];
+  private readonly variantMaterials: Material[] = [];
   private rubbleMesh: Mesh;
-  private material: StandardMaterial;
-  private rooftopMaterial: StandardMaterial;
+  private contactAoMesh: Mesh;
+  private contactAoMaterial: StandardMaterial;
+  private contactAoTexture: DynamicTexture;
+  private beaconMesh: Mesh;
+  private beaconMaterial: StandardMaterial;
+  private proxyMaterial: StandardMaterial;
   private rubbleMaterial: StandardMaterial;
   private dustMaterial: StandardMaterial;
   private chunkMaterial: StandardMaterial;
   private dustTexture: DynamicTexture;
-  private windowTexture: DynamicTexture;
   private windowEmissiveTexture: DynamicTexture;
+  private beaconTime: number = 0;
 
-  private buffers: Record<BuildingArchetype, Float32Array>;
-  private rooftopBuffer: Float32Array;
   private rubbleBuffer: Float32Array;
+  private contactAoBuffer: Float32Array;
+  private beaconBuffer: Float32Array;
   private readonly collapsePool: ICollapseEffect[] = [];
   private nextPoolIdx: number = 0;
 
   private readonly tmpMat = new Matrix();
   private readonly tmpScale = new Vector3();
   private readonly tmpPos = new Vector3();
+  private readonly tmpQuat = new Quaternion();
   private readonly qIdentity = Quaternion.Identity();
 
-  constructor(scene: Scene, layout: ICityLayout) {
+  private constructor(
+    scene: Scene,
+    layout: ICityLayout,
+    variantGroups: Record<BuildingVariantId, IVariantGroup>,
+    variantMaterials: Material[],
+    windowEmissiveTexture: DynamicTexture
+  ) {
     this.layout = layout;
-    const textures = this.createWindowTextures(scene);
-    this.windowTexture = textures.diffuse;
-    this.windowEmissiveTexture = textures.emissive;
+    this.variantGroups = variantGroups;
+    this.variantMaterials = variantMaterials;
+    this.windowEmissiveTexture = windowEmissiveTexture;
 
-    this.material = new StandardMaterial("skylineTowerMat", scene);
-    this.material.diffuseTexture = this.windowTexture;
-    this.material.emissiveTexture = this.windowEmissiveTexture;
-    this.material.specularColor = new Color3(0.42, 0.55, 0.72);
-    this.material.specularPower = 52;
+    for (const id of BUILDING_VARIANT_IDS) {
+      for (const m of this.variantGroups[id].meshes) {
+        this.allBuildingMeshes.push(m);
+      }
+      for (const m of this.variantGroups[id].glowMeshes) {
+        this.glowMeshes.push(m);
+      }
+    }
 
-    this.lowRise = this.createTowerMesh("tower_lowRise", 38, 76, scene);
-    this.midRise = this.createTowerMesh("tower_midRise", 42, 98, scene);
-    this.highRise = this.createTowerMesh("tower_highRise", 44, 148, scene);
-
-    this.rooftopMaterial = new StandardMaterial("skylineRoofUnitMat", scene);
-    this.rooftopMaterial.diffuseColor = new Color3(0.12, 0.14, 0.18);
-    this.rooftopMaterial.specularColor = new Color3(0.18, 0.22, 0.28);
-    this.rooftopMesh = MeshBuilder.CreateBox("tower_rooftopUnit", { width: 16, height: 5.5, depth: 16 }, scene);
-    this.rooftopMesh.material = this.rooftopMaterial;
-    this.rooftopMesh.isPickable = false;
+    this.proxyMaterial = new StandardMaterial("collapseProxyMat", scene);
+    this.proxyMaterial.diffuseColor = new Color3(0.14, 0.16, 0.20);
+    this.proxyMaterial.specularColor = new Color3(0.18, 0.22, 0.28);
+    this.proxyMaterial.maxSimultaneousLights = 5;
+    this.proxyMaterial.freeze();
 
     // Pooled crushed-rubble slab revealed once a building collapses
     this.rubbleMaterial = new StandardMaterial("skylineRubbleMat", scene);
@@ -110,9 +134,33 @@ export class SkylineManager {
     this.rubbleMaterial.specularColor = new Color3(0.08, 0.10, 0.12);
     this.rubbleMaterial.emissiveColor = new Color3(0.04, 0.015, 0.005);
 
-    this.rubbleMesh = MeshBuilder.CreateBox("tower_rubble", { width: 38, height: 2.2, depth: 38 }, scene);
+    this.rubbleMesh = MeshBuilder.CreateBox("tower_rubble", { width: 1, height: 2.2, depth: 1 }, scene);
     this.rubbleMesh.material = this.rubbleMaterial;
     this.rubbleMesh.isPickable = false;
+
+    this.contactAoTexture = this.createContactAoTexture(scene);
+    this.contactAoMaterial = new StandardMaterial("buildingContactAoMat", scene);
+    this.contactAoMaterial.disableLighting = true;
+    this.contactAoMaterial.diffuseColor = Color3.Black();
+    this.contactAoMaterial.specularColor = Color3.Black();
+    this.contactAoMaterial.diffuseTexture = this.contactAoTexture;
+    this.contactAoMaterial.opacityTexture = this.contactAoTexture;
+    this.contactAoMaterial.alphaMode = Constants.ALPHA_COMBINE;
+    this.contactAoMaterial.zOffset = -4;
+    this.contactAoMaterial.zOffsetUnits = -4;
+    this.contactAoMesh = MeshBuilder.CreateGround("buildingContactAo", { width: 1, height: 1, subdivisions: 1 }, scene);
+    this.contactAoMesh.material = this.contactAoMaterial;
+    this.contactAoMesh.isPickable = false;
+
+    this.beaconMaterial = new StandardMaterial("aviationBeaconMat", scene);
+    this.beaconMaterial.disableLighting = true;
+    this.beaconMaterial.diffuseColor = Color3.Black();
+    this.beaconMaterial.specularColor = Color3.Black();
+    this.beaconMaterial.emissiveColor = new Color3(0.95, 0.12, 0.10);
+    this.beaconMesh = MeshBuilder.CreateSphere("aviationBeacon", { diameter: 1.5, segments: 8 }, scene);
+    this.beaconMesh.material = this.beaconMaterial;
+    this.beaconMesh.isPickable = false;
+    this.glowMeshes.push(this.beaconMesh);
 
     this.dustTexture = this.createDustPuffTexture(scene);
     this.dustMaterial = new StandardMaterial("collapseDustMat", scene);
@@ -128,9 +176,17 @@ export class SkylineManager {
     this.chunkMaterial.specularColor = new Color3(0.10, 0.10, 0.12);
 
     for (let i = 0; i < COLLAPSE_POOL_SIZE; i++) {
-      const proxy = this.createTowerMesh(`collapseProxy_${i}`, 1, 1, scene, 4.5);
-      proxy.isPickable = false;
-      proxy.setEnabled(false);
+      // Clone the real normalized building parts BEFORE thinInstanceSetBuffer so collapses show the actual building
+      const proxyRoot = new TransformNode(`collapseProxy_${i}`, scene);
+      for (let p = 0; p < this.allBuildingMeshes.length; p++) {
+        const src = this.allBuildingMeshes[p];
+        const partClone = src.clone(`collapseProxy_${i}_p${p}`, proxyRoot, true);
+        if (partClone) {
+          partClone.material = src.material;
+          partClone.isPickable = false;
+        }
+      }
+      proxyRoot.setEnabled(false);
 
       const puffs: IDustPuff[] = [];
       for (let p = 0; p < PUFFS_PER_COLLAPSE; p++) {
@@ -170,7 +226,7 @@ export class SkylineManager {
       this.collapsePool.push({
         active: false,
         building: null,
-        proxyMesh: proxy,
+        proxyRoot,
         puffs,
         chunks,
         elapsed: 0,
@@ -180,135 +236,412 @@ export class SkylineManager {
       });
     }
 
-    const counts: Record<BuildingArchetype, number> = { low: 0, mid: 0, high: 0 };
-    for (const b of this.layout.buildings) {
-      counts[b.archetype]++;
-    }
-
-    this.buffers = {
-      low: new Float32Array(Math.max(1, counts.low) * 16),
-      mid: new Float32Array(Math.max(1, counts.mid) * 16),
-      high: new Float32Array(Math.max(1, counts.high) * 16),
-    };
-    this.rooftopBuffer = new Float32Array(Math.max(1, this.layout.buildings.length) * 16);
     this.rubbleBuffer = new Float32Array(Math.max(1, this.layout.buildings.length) * 16);
+    this.contactAoBuffer = new Float32Array(Math.max(1, this.layout.buildings.length) * 16);
+    this.beaconBuffer = new Float32Array(Math.max(1, this.layout.buildings.length) * 16);
 
     this.buildInstances();
-    this.lowRise.freezeWorldMatrix();
-    this.midRise.freezeWorldMatrix();
-    this.highRise.freezeWorldMatrix();
-    this.rooftopMesh.freezeWorldMatrix();
+    for (const m of this.allBuildingMeshes) {
+      m.freezeWorldMatrix();
+    }
     this.rubbleMesh.freezeWorldMatrix();
-    this.material.maxSimultaneousLights = 3;
-    this.rooftopMaterial.maxSimultaneousLights = 3;
-    this.rubbleMaterial.maxSimultaneousLights = 3;
-    this.material.freeze();
-    this.rooftopMaterial.freeze();
+    this.contactAoMesh.freezeWorldMatrix();
+    this.beaconMesh.freezeWorldMatrix();
+    this.rubbleMaterial.maxSimultaneousLights = 5;
     this.rubbleMaterial.freeze();
+    for (const mat of this.variantMaterials) {
+      if ("maxSimultaneousLights" in mat) (mat as StandardMaterial).maxSimultaneousLights = 5;
+      mat.freeze();
+    }
   }
 
-  private createTowerMesh(
-    name: string,
-    width: number,
-    height: number,
-    scene: Scene,
-    vRepeatOverride?: number
-  ): Mesh {
-    const uRepeat = 2;
-    // Quantize vertical repeat to 1/8th tiles (8x8 window grid) so top/bottom floors never clip mid-pane
-    const vRepeat = vRepeatOverride ?? Math.round((height / width) * uRepeat * 8) / 8;
-    const roofUV = new Vector4(0, 0, 0.01, 0.01);
-    const mesh = MeshBuilder.CreateBox(
-      name,
-      {
-        width,
-        height,
-        depth: width,
-        updatable: true,
-        faceUV: [
-          new Vector4(0, 0, uRepeat, vRepeat),
-          new Vector4(0, 0, uRepeat, vRepeat),
-          new Vector4(0, 0, vRepeat, uRepeat), // Pre-swapped for +X/-X Babylon rotated UV axes
-          new Vector4(0, 0, vRepeat, uRepeat),
-          roofUV,
-          roofUV,
-        ],
-      },
-      scene
-    );
-    // Babylon CreateBox swaps U/V on faces 2 (+X) and 3 (-X); flip them back so windows stay square on all 4 sides
-    const uv = mesh.getVerticesData("uv");
-    if (uv) {
-      for (let vi = 8; vi < 16; vi++) {
-        const uIdx = vi * 2;
-        const prevU = uv[uIdx];
-        uv[uIdx] = uv[uIdx + 1];
-        uv[uIdx + 1] = prevU;
-      }
-      mesh.updateVerticesData("uv", uv);
+  /**
+   * Loads both GLB building kits, normalizes them into unit bottom-centered templates,
+   * merges sub-meshes by material, and builds thin-instanced skyline groups.
+   */
+  public static async createAsync(scene: Scene, layout: ICityLayout): Promise<SkylineManager> {
+    const counts: Record<BuildingVariantId, number> = { modern: 0 };
+    for (const b of layout.buildings) {
+      counts[b.variantId]++;
     }
-    mesh.material = this.material;
-    return mesh;
+
+    const windowEmissiveTexture = SkylineManager.createOccupiedWindowEmissiveTex(scene);
+    const loaded = await Promise.all(
+      BUILDING_VARIANT_IDS.map((id) =>
+        SkylineManager.loadNormalizedVariant(scene, id, windowEmissiveTexture)
+      )
+    );
+
+    const variantGroups = {} as Record<BuildingVariantId, IVariantGroup>;
+    const variantMaterials: Material[] = [];
+    for (let i = 0; i < BUILDING_VARIANT_IDS.length; i++) {
+      const id = BUILDING_VARIANT_IDS[i];
+      variantGroups[id] = {
+        meshes: loaded[i].meshes,
+        glowMeshes: loaded[i].glowMeshes,
+        buffer: new Float32Array(Math.max(1, counts[id]) * 16),
+        count: 0,
+      };
+      variantMaterials.push(...loaded[i].materials);
+    }
+
+    return new SkylineManager(scene, layout, variantGroups, variantMaterials, windowEmissiveTexture);
+  }
+
+  private static async loadNormalizedVariant(
+    scene: Scene,
+    variantId: BuildingVariantId,
+    windowEmissiveTexture: DynamicTexture
+  ): Promise<{ meshes: Mesh[]; glowMeshes: Mesh[]; materials: Material[] }> {
+    const spec = BUILDING_VARIANT_SPECS[variantId];
+    const result = await ImportMeshAsync(`${spec.assetPath}${spec.fileName}`, scene);
+
+    const isExcluded = (matName: string | undefined): boolean => {
+      if (!matName) return false;
+      return spec.excludedMaterialPrefixes.some((p) => matName.startsWith(p));
+    };
+
+    const keptMeshes: Mesh[] = [];
+    const discardedMeshes: Mesh[] = [];
+    for (const raw of result.meshes) {
+      if (!(raw instanceof Mesh) || raw.getTotalVertices() === 0) continue;
+      if (isExcluded(raw.material?.name)) {
+        discardedMeshes.push(raw);
+      } else {
+        keptMeshes.push(raw);
+      }
+    }
+
+    // Bake world transforms into vertices so each mesh sits flat in world orientation before normalizing
+    const minAll = new Vector3(Infinity, Infinity, Infinity);
+    const maxAll = new Vector3(-Infinity, -Infinity, -Infinity);
+    for (const m of keptMeshes) {
+      m.computeWorldMatrix(true);
+      m.setParent(null);
+      m.bakeCurrentTransformIntoVertices();
+      m.refreshBoundingInfo();
+      const bb = m.getBoundingInfo().boundingBox;
+      minAll.minimizeInPlace(bb.minimum);
+      maxAll.maximizeInPlace(bb.maximum);
+    }
+
+    // Dispose discarded nodes/props (e.g. Sumele_* figure) and empty glTF parents
+    for (const m of discardedMeshes) {
+      const mat = m.material;
+      m.dispose(false, false);
+      if (mat && !keptMeshes.some((k) => k.material === mat)) mat.dispose();
+    }
+    for (const n of result.transformNodes) {
+      if (!n.isDisposed()) n.dispose(false, false);
+    }
+    for (const raw of result.meshes) {
+      if (!keptMeshes.includes(raw as Mesh) && !raw.isDisposed()) {
+        raw.dispose(false, false);
+      }
+    }
+
+    const rawSize = maxAll.subtract(minAll);
+    const invX = rawSize.x > 1e-4 ? 1 / rawSize.x : 1;
+    const invY = rawSize.y > 1e-4 ? 1 / rawSize.y : 1;
+    const invZ = rawSize.z > 1e-4 ? 1 / rawSize.z : 1;
+    const centerX = (minAll.x + maxAll.x) * 0.5;
+    const centerZ = (minAll.z + maxAll.z) * 0.5;
+
+    // Normalize template so bottom-center sits at (0, 0, 0) and unit size is (1, 1, 1)
+    const normMat = Matrix.Compose(
+      new Vector3(invX, invY, invZ),
+      Quaternion.Identity(),
+      new Vector3(-centerX * invX, -minAll.y * invY, -centerZ * invZ)
+    );
+
+    const byMaterial = new Map<Material | null, Mesh[]>();
+    const keptMaterials = new Set<Material>();
+    for (const m of keptMeshes) {
+      m.bakeTransformIntoVertices(normMat);
+      m.isPickable = false;
+      const mat = m.material ?? null;
+      if (mat) keptMaterials.add(mat);
+      const list = byMaterial.get(mat);
+      if (list) list.push(m);
+      else byMaterial.set(mat, [m]);
+    }
+
+    // Merge meshes sharing the same material to minimize thin-instanced draw calls
+    const mergedMeshes: Mesh[] = [];
+    const glowMeshes: Mesh[] = [];
+    const allMats = new Set<Material>(keptMaterials);
+    let partIdx = 0;
+
+    const glassMatName = "window.001";
+
+    for (const [mat, group] of byMaterial) {
+      let part: Mesh | null;
+      if (group.length > 1) {
+        part = Mesh.MergeMeshes(group, true, true, undefined, false, false);
+      } else {
+        part = group[0];
+      }
+      if (!part) continue;
+
+      if (mat && mat.name === glassMatName && mat instanceof PBRMaterial) {
+        const split = SkylineManager.splitGlassLitUnlit(part, scene, variantId, mat, windowEmissiveTexture);
+        if (split) {
+          part.dispose(false, false);
+          allMats.delete(mat);
+          mat.dispose();
+          allMats.add(split.unlitMat);
+          allMats.add(split.litMat);
+          mergedMeshes.push(split.unlitMesh, split.litMesh);
+          glowMeshes.push(split.litMesh);
+          continue;
+        }
+      }
+
+      part.name = `bldg_${variantId}_part${partIdx++}`;
+      part.material = mat;
+      part.isPickable = false;
+      part.refreshBoundingInfo();
+      mergedMeshes.push(part);
+      if (mat && variantId === "modern" && mat.name === "light.001") {
+        glowMeshes.push(part);
+      }
+    }
+
+    // Match glTF doubleSided flags, calibrate PBR roughness to Jaeger armor, and add crisp night emissives
+    for (const mat of allMats) {
+      mat.backFaceCulling = false;
+      if (mat instanceof PBRMaterial) {
+        mat.twoSidedLighting = true;
+        mat.environmentIntensity = 0.45;
+        mat.directIntensity = 0.45;
+        if (mat.name === "metal.001") {
+          // Override glTF default metallic=1.0 (mirror chrome) so spotlights never blow steel into solid white
+          mat.metallic = 0.35;
+          mat.roughness = 0.62;
+          mat.directIntensity = 0.42;
+        } else if (mat.name === "light.001") {
+          // Ground lobby light strip
+          mat.emissiveColor = new Color3(0.95, 0.97, 1.0);
+          mat.emissiveIntensity = 1.6;
+          mat.directIntensity = 0.85;
+        } else if (mat.name === "Concrete.001") {
+          mat.roughness = 0.86;
+        } else if (mat.name === "GREY.001") {
+          mat.roughness = 0.68;
+        }
+      }
+    }
+
+    return { meshes: mergedMeshes, glowMeshes, materials: Array.from(allMats) };
+  }
+
+  /**
+   * Splits a single window glass mesh into scattered ~32% lit panes and ~68% dark reflective panes
+   * by spatial cell hash (works regardless of UV range, including residential's raw world UVs).
+   */
+  private static splitGlassLitUnlit(
+    source: Mesh,
+    scene: Scene,
+    variantId: BuildingVariantId,
+    baseMat: PBRMaterial,
+    windowEmissiveTexture: DynamicTexture
+  ): { unlitMesh: Mesh; litMesh: Mesh; unlitMat: PBRMaterial; litMat: PBRMaterial } | null {
+    const positions = source.getVerticesData("position");
+    const normals = source.getVerticesData("normal");
+    const uvs = source.getVerticesData("uv");
+    const indices = source.getIndices();
+    if (!positions || !indices || indices.length < 3) return null;
+
+    const triCount = Math.floor(indices.length / 3);
+    const parent = new Int32Array(triCount);
+    for (let t = 0; t < triCount; t++) parent[t] = t;
+    const find = (x: number): number => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    };
+    const union = (a: number, b: number): void => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[ra] = rb;
+    };
+
+    // Group triangles sharing quantized positions so both triangles of a window quad stay together
+    const vertToTri = new Map<string, number>();
+    for (let t = 0; t < triCount; t++) {
+      for (let k = 0; k < 3; k++) {
+        const vi = indices[t * 3 + k] * 3;
+        const key = `${Math.round(positions[vi] * 2000)},${Math.round(positions[vi + 1] * 2000)},${Math.round(positions[vi + 2] * 2000)}`;
+        const prev = vertToTri.get(key);
+        if (prev !== undefined) union(t, prev);
+        else vertToTri.set(key, t);
+      }
+    }
+
+    // Accumulate each window component's center and hash once per full pane
+    const compSum = new Map<number, [number, number, number, number]>();
+    for (let t = 0; t < triCount; t++) {
+      const r = find(t);
+      const i0 = indices[t * 3] * 3;
+      const i1 = indices[t * 3 + 1] * 3;
+      const i2 = indices[t * 3 + 2] * 3;
+      const cx = (positions[i0] + positions[i1] + positions[i2]) / 3;
+      const cy = (positions[i0 + 1] + positions[i1 + 1] + positions[i2 + 1]) / 3;
+      const cz = (positions[i0 + 2] + positions[i1 + 2] + positions[i2 + 2]) / 3;
+      const entry = compSum.get(r);
+      if (entry) {
+        entry[0] += cx;
+        entry[1] += cy;
+        entry[2] += cz;
+        entry[3]++;
+      } else {
+        compSum.set(r, [cx, cy, cz, 1]);
+      }
+    }
+
+    const litComp = new Map<number, boolean>();
+    const seedOffset = 131;
+    const floorBins = 28;
+    const bayBins = 22;
+    for (const [r, [sx, sy, sz, count]] of compSum) {
+      const cx = sx / count;
+      const cy = sy / count;
+      const cz = sz / count;
+      const fx = Math.floor((cx + 0.5) * bayBins);
+      const fy = Math.floor(cy * floorBins);
+      const fz = Math.floor((cz + 0.5) * bayBins);
+      const floorHash = Math.abs(Math.sin(fy * 12.9898 + seedOffset) * 43758.5453) % 1;
+      const paneHash = Math.abs(Math.sin(fx * 78.233 + fy * 37.719 + fz * 19.37 + seedOffset) * 43758.5453) % 1;
+      const threshold = floorHash > 0.72 ? 0.52 : floorHash < 0.22 ? 0.14 : 0.30;
+      litComp.set(r, paneHash < threshold);
+    }
+
+    const litIdx: number[] = [];
+    const unlitIdx: number[] = [];
+    for (let t = 0; t < triCount; t++) {
+      const i0 = indices[t * 3];
+      const i1 = indices[t * 3 + 1];
+      const i2 = indices[t * 3 + 2];
+      if (litComp.get(find(t))) {
+        litIdx.push(i0, i1, i2);
+      } else {
+        unlitIdx.push(i0, i1, i2);
+      }
+    }
+
+    if (litIdx.length === 0 || unlitIdx.length === 0) return null;
+
+    const makeSubMesh = (name: string, subIndices: number[]): Mesh => {
+      const mesh = new Mesh(name, scene);
+      const vd = new VertexData();
+      vd.positions = positions;
+      if (normals) vd.normals = normals;
+      if (uvs) vd.uvs = uvs;
+      vd.indices = subIndices;
+      vd.applyToMesh(mesh);
+      mesh.isPickable = false;
+      mesh.refreshBoundingInfo();
+      return mesh;
+    };
+
+    const unlitMat = baseMat.clone(`bldg_${variantId}_glass_unlit`) as PBRMaterial;
+    unlitMat.albedoColor = new Color3(0.03, 0.05, 0.08);
+    unlitMat.metallic = 0.12;
+    unlitMat.roughness = 0.28;
+    unlitMat.directIntensity = 0.35;
+    unlitMat.environmentIntensity = 0.42;
+    unlitMat.alpha = 0.94;
+    unlitMat.emissiveTexture = null;
+    unlitMat.emissiveColor = Color3.Black();
+    unlitMat.emissiveIntensity = 0;
+
+    const litMat = baseMat.clone(`bldg_${variantId}_glass_lit`) as PBRMaterial;
+    litMat.roughness = 0.14;
+    litMat.alpha = 0.96;
+    litMat.emissiveColor = new Color3(0.95, 0.97, 1.0);
+    litMat.emissiveIntensity = 1.05;
+    litMat.emissiveTexture = windowEmissiveTexture;
+
+    const unlitMesh = makeSubMesh(`bldg_${variantId}_glass_unlit`, unlitIdx);
+    unlitMesh.material = unlitMat;
+    const litMesh = makeSubMesh(`bldg_${variantId}_glass_lit`, litIdx);
+    litMesh.material = litMat;
+
+    return { unlitMesh, litMesh, unlitMat, litMat };
   }
 
   private buildInstances(): void {
-    const idxMap: Record<BuildingArchetype, number> = { low: 0, mid: 0, high: 0 };
-    const unitScale = new Vector3(1, 1, 1);
     const zeroScale = new Vector3(0, 0, 0);
 
     for (let i = 0; i < this.layout.buildings.length; i++) {
       const b = this.layout.buildings[i];
-      const slot = idxMap[b.archetype]++;
+      const group = this.variantGroups[b.variantId];
+      const slot = group.count++;
       b.instanceIndex = slot;
 
-      this.tmpPos.set(b.cx, SEAWALL_DECK_Y + b.height * 0.5, b.cz);
-      Matrix.ComposeToRef(unitScale, this.qIdentity, this.tmpPos, this.tmpMat);
-      const buf = this.buffers[b.archetype];
+      this.tmpScale.set(b.modelWidth, b.height, b.modelDepth);
+      Quaternion.RotationYawPitchRollToRef(b.rotY, 0, 0, this.tmpQuat);
+      this.tmpPos.set(b.cx, SEAWALL_DECK_Y, b.cz);
+      Matrix.ComposeToRef(this.tmpScale, this.tmpQuat, this.tmpPos, this.tmpMat);
       const off = slot * 16;
-      for (let f = 0; f < 16; f++) buf[off + f] = this.tmpMat.m[f];
-
-      // Rooftop mechanical unit above each intact tower
-      this.tmpPos.set(b.cx + ((b.id % 3) - 1) * 3.0, SEAWALL_DECK_Y + b.height + 2.75, b.cz);
-      Matrix.ComposeToRef(unitScale, this.qIdentity, this.tmpPos, this.tmpMat);
-      const rOff = b.id * 16;
-      for (let f = 0; f < 16; f++) this.rooftopBuffer[rOff + f] = this.tmpMat.m[f];
+      for (let f = 0; f < 16; f++) group.buffer[off + f] = this.tmpMat.m[f];
 
       // Rubble slab starts hidden (zero scale) until collapse completes
       this.tmpPos.set(b.cx, SEAWALL_DECK_Y + 0.6, b.cz);
       Matrix.ComposeToRef(zeroScale, this.qIdentity, this.tmpPos, this.tmpMat);
+      const rOff = b.id * 16;
       for (let f = 0; f < 16; f++) this.rubbleBuffer[rOff + f] = this.tmpMat.m[f];
+
+      // Ground contact AO skirt sitting just above the sidewalk pad top (SEAWALL_DECK_Y + 0.24)
+      this.tmpScale.set(b.width * 1.24, 1, b.depth * 1.24);
+      this.tmpPos.set(b.cx, SEAWALL_DECK_Y + 0.26, b.cz);
+      Matrix.ComposeToRef(this.tmpScale, this.qIdentity, this.tmpPos, this.tmpMat);
+      for (let f = 0; f < 16; f++) this.contactAoBuffer[rOff + f] = this.tmpMat.m[f];
+
+      // Red aviation warning beacon atop tall towers (>= 122m)
+      if (b.height >= 122) {
+        this.tmpScale.set(1, 1, 1);
+        this.tmpPos.set(b.cx, SEAWALL_DECK_Y + b.height + 1.4, b.cz);
+        Matrix.ComposeToRef(this.tmpScale, this.qIdentity, this.tmpPos, this.tmpMat);
+      } else {
+        Matrix.ComposeToRef(zeroScale, this.qIdentity, this.tmpPos, this.tmpMat);
+      }
+      for (let f = 0; f < 16; f++) this.beaconBuffer[rOff + f] = this.tmpMat.m[f];
     }
 
-    const meshMap = this.getArchetypeMeshMap();
-    (["low", "mid", "high"] as const).forEach((arch) => {
-      const mesh = meshMap[arch];
-      if (idxMap[arch] > 0) {
-        mesh.thinInstanceSetBuffer("matrix", this.buffers[arch], 16, false);
-        mesh.thinInstanceEnablePicking = true;
+    for (const id of BUILDING_VARIANT_IDS) {
+      const group = this.variantGroups[id];
+      if (group.count > 0) {
+        for (const m of group.meshes) {
+          m.thinInstanceSetBuffer("matrix", group.buffer, 16, false);
+          m.thinInstanceEnablePicking = true;
+        }
       } else {
-        mesh.setEnabled(false);
+        for (const m of group.meshes) {
+          m.setEnabled(false);
+        }
       }
-    });
+    }
 
     if (this.layout.buildings.length > 0) {
-      this.rooftopMesh.thinInstanceSetBuffer("matrix", this.rooftopBuffer, 16, false);
       this.rubbleMesh.thinInstanceSetBuffer("matrix", this.rubbleBuffer, 16, false);
+      this.contactAoMesh.thinInstanceSetBuffer("matrix", this.contactAoBuffer, 16, false);
+      this.beaconMesh.thinInstanceSetBuffer("matrix", this.beaconBuffer, 16, false);
     } else {
-      this.rooftopMesh.setEnabled(false);
       this.rubbleMesh.setEnabled(false);
+      this.contactAoMesh.setEnabled(false);
+      this.beaconMesh.setEnabled(false);
     }
-  }
-
-  private getArchetypeMeshMap(): Record<BuildingArchetype, Mesh> {
-    return {
-      low: this.lowRise,
-      mid: this.midRise,
-      high: this.highRise,
-    };
   }
 
   public getBuildingMeshes(): Mesh[] {
-    return [this.lowRise, this.midRise, this.highRise];
+    return this.allBuildingMeshes;
+  }
+
+  public getGlowMeshes(): Mesh[] {
+    return this.glowMeshes;
   }
 
   /**
@@ -317,7 +650,7 @@ export class SkylineManager {
    */
   public damageInRadius(x: number, z: number, radius: number, damage: number): number {
     let destroyedCount = 0;
-    const touchedArchetypes = new Set<BuildingArchetype>();
+    const touchedVariants = new Set<BuildingVariantId>();
 
     for (const b of this.layout.buildings) {
       if (b.destroyed) continue;
@@ -328,13 +661,13 @@ export class SkylineManager {
       if (dx * dx + dz * dz <= radius * radius) {
         b.hp -= damage;
         if (b.hp <= 0) {
-          this.collapseBuilding(b, touchedArchetypes);
+          this.collapseBuilding(b, touchedVariants);
           destroyedCount++;
         }
       }
     }
 
-    this.flushArchetypeBuffers(touchedArchetypes);
+    this.flushVariantBuffers(touchedVariants);
     return destroyedCount;
   }
 
@@ -393,9 +726,9 @@ export class SkylineManager {
     bestBuilding.hp -= damage;
     let collapsed = false;
     if (bestBuilding.hp <= 0) {
-      const touched = new Set<BuildingArchetype>();
+      const touched = new Set<BuildingVariantId>();
       this.collapseBuilding(bestBuilding, touched);
-      this.flushArchetypeBuffers(touched);
+      this.flushVariantBuffers(touched);
       collapsed = true;
     }
 
@@ -455,9 +788,9 @@ export class SkylineManager {
     if (b.destroyed) return false;
     b.hp -= damage;
     if (b.hp <= 0) {
-      const touched = new Set<BuildingArchetype>();
+      const touched = new Set<BuildingVariantId>();
       this.collapseBuilding(b, touched);
-      this.flushArchetypeBuffers(touched);
+      this.flushVariantBuffers(touched);
       return true;
     }
     return false;
@@ -473,25 +806,29 @@ export class SkylineManager {
     return true;
   }
 
-  private collapseBuilding(b: IBuildingData, touchedArchetypes: Set<BuildingArchetype>): void {
+  private collapseBuilding(b: IBuildingData, touchedVariants: Set<BuildingVariantId>): void {
     b.destroyed = true;
     b.hp = 0;
 
-    // Zero out scale in the static thinInstance buffer so intact tower vanishes immediately
-    const buf = this.buffers[b.archetype];
+    // Zero out scale in the shared thinInstance buffer so every material part of this building vanishes together
+    const group = this.variantGroups[b.variantId];
     const off = b.instanceIndex * 16;
     this.tmpPos.set(b.cx, SEAWALL_DECK_Y - 500, b.cz);
     this.tmpScale.set(0, 0, 0);
     Matrix.ComposeToRef(this.tmpScale, this.qIdentity, this.tmpPos, this.tmpMat);
-    for (let f = 0; f < 16; f++) buf[off + f] = this.tmpMat.m[f];
+    for (let f = 0; f < 16; f++) group.buffer[off + f] = this.tmpMat.m[f];
+    touchedVariants.add(b.variantId);
     const rOff = b.id * 16;
-    for (let f = 0; f < 16; f++) this.rooftopBuffer[rOff + f] = this.tmpMat.m[f];
-    if (this.layout.buildings.length > 0) {
-      this.rooftopMesh.thinInstanceBufferUpdated("matrix");
+    for (let f = 0; f < 16; f++) {
+      this.contactAoBuffer[rOff + f] = this.tmpMat.m[f];
+      this.beaconBuffer[rOff + f] = this.tmpMat.m[f];
     }
-    touchedArchetypes.add(b.archetype);
+    if (this.layout.buildings.length > 0) {
+      this.contactAoMesh.thinInstanceBufferUpdated("matrix");
+      this.beaconMesh.thinInstanceBufferUpdated("matrix");
+    }
 
-    // Activate pooled collapsing tower + dust ring
+    // Activate pooled collapsing proxy + dust ring
     const fx = this.collapsePool[this.nextPoolIdx];
     this.nextPoolIdx = (this.nextPoolIdx + 1) % this.collapsePool.length;
     if (fx.active && fx.building) {
@@ -504,18 +841,19 @@ export class SkylineManager {
     fx.tiltX = (b.id % 2 === 0 ? 1 : -1) * 0.16;
     fx.tiltZ = (b.id % 3 === 0 ? 1 : -1) * 0.14;
 
-    fx.proxyMesh.scaling.set(b.width, b.height, b.depth);
-    fx.proxyMesh.position.set(b.cx, SEAWALL_DECK_Y + b.height * 0.5, b.cz);
-    fx.proxyMesh.rotation.set(0, 0, 0);
-    fx.proxyMesh.setEnabled(true);
+    fx.proxyRoot.scaling.set(b.modelWidth, b.height, b.modelDepth);
+    fx.proxyRoot.position.set(b.cx, SEAWALL_DECK_Y, b.cz);
+    fx.proxyRoot.rotation.set(0, b.rotY, 0);
+    fx.proxyRoot.setEnabled(true);
 
     // Tight demolition smoke constrained within half the building footprint & height, climbing vertically
     fx.puffs.forEach((p, idx) => {
       const angle = (idx / fx.puffs.length) * Math.PI * 2 + (idx % 3) * 0.45;
       const isBase = idx < 8;
-      const spreadR = isBase ? b.halfW * 0.52 : b.halfW * 0.28;
-      p.startX = b.cx + Math.cos(angle) * spreadR;
-      p.startZ = b.cz + Math.sin(angle) * spreadR;
+      const spreadX = isBase ? b.halfW * 0.52 : b.halfW * 0.28;
+      const spreadZ = isBase ? b.halfD * 0.52 : b.halfD * 0.28;
+      p.startX = b.cx + Math.cos(angle) * spreadX;
+      p.startZ = b.cz + Math.sin(angle) * spreadZ;
       p.startY = SEAWALL_DECK_Y + (isBase ? 4 + (idx % 3) * 3 : 8 + ((idx - 8) / 11) * (b.height * 0.42));
       const outSpeed = isBase ? 7 + (idx % 3) * 3 : 2 + (idx % 3) * 2;
       p.vx = Math.cos(angle) * outSpeed;
@@ -533,8 +871,11 @@ export class SkylineManager {
 
     fx.chunks.forEach((c, idx) => {
       const angle = (idx / fx.chunks.length) * Math.PI * 2 + 0.25;
-      const rOff = b.halfW * 0.55;
-      c.mesh.position.set(b.cx + Math.cos(angle) * rOff, SEAWALL_DECK_Y + 8 + (idx % 4) * 9, b.cz + Math.sin(angle) * rOff);
+      c.mesh.position.set(
+        b.cx + Math.cos(angle) * b.halfW * 0.55,
+        SEAWALL_DECK_Y + 8 + (idx % 4) * 9,
+        b.cz + Math.sin(angle) * b.halfD * 0.55
+      );
       c.mesh.rotation.set(idx * 0.6, idx * 0.9, idx * 0.4);
       const scale = 0.8 + (idx % 3) * 0.55;
       c.mesh.scaling.set(scale, scale, scale);
@@ -549,7 +890,7 @@ export class SkylineManager {
   }
 
   private revealRubble(b: IBuildingData): void {
-    this.tmpScale.set(1, 1, 1);
+    this.tmpScale.set(b.width, 1, b.depth);
     this.tmpPos.set(b.cx, SEAWALL_DECK_Y + 0.9, b.cz);
     Matrix.ComposeToRef(this.tmpScale, this.qIdentity, this.tmpPos, this.tmpMat);
     const rOff = b.id * 16;
@@ -559,16 +900,20 @@ export class SkylineManager {
     }
   }
 
-  private flushArchetypeBuffers(touched: Set<BuildingArchetype>): void {
+  private flushVariantBuffers(touched: Set<BuildingVariantId>): void {
     if (touched.size === 0) return;
-    const meshMap = this.getArchetypeMeshMap();
-    for (const arch of touched) {
-      const mesh = meshMap[arch];
-      mesh.thinInstanceBufferUpdated("matrix");
+    for (const id of touched) {
+      for (const m of this.variantGroups[id].meshes) {
+        m.thinInstanceBufferUpdated("matrix");
+      }
     }
   }
 
   public update(deltaTime: number): void {
+    this.beaconTime += deltaTime;
+    const pulse = Math.sin(this.beaconTime * 2.8) > 0.35 ? 1.0 : 0.12;
+    this.beaconMaterial.emissiveColor.set(pulse * 0.95, pulse * 0.11, pulse * 0.09);
+
     for (const fx of this.collapsePool) {
       if (!fx.active || !fx.building) continue;
       fx.elapsed += deltaTime;
@@ -578,10 +923,10 @@ export class SkylineManager {
       const dropT = Math.min(1, fx.elapsed / 1.35);
       const dropEase = dropT * dropT;
       if (dropT < 1) {
-        fx.proxyMesh.position.y = SEAWALL_DECK_Y + b.height * 0.5 - dropEase * (b.height + 6.0);
-        fx.proxyMesh.rotation.set(fx.tiltX * dropT, 0, fx.tiltZ * dropT);
-      } else if (fx.proxyMesh.isEnabled()) {
-        fx.proxyMesh.setEnabled(false);
+        fx.proxyRoot.position.y = SEAWALL_DECK_Y - dropEase * (b.height + 6.0);
+        fx.proxyRoot.rotation.set(fx.tiltX * dropT, b.rotY, fx.tiltZ * dropT);
+      } else if (fx.proxyRoot.isEnabled()) {
+        fx.proxyRoot.setEnabled(false);
         this.revealRubble(b);
       }
 
@@ -616,12 +961,59 @@ export class SkylineManager {
 
       if (t >= 1) {
         fx.active = false;
-        fx.proxyMesh.setEnabled(false);
+        fx.proxyRoot.setEnabled(false);
         for (const p of fx.puffs) p.mesh.setEnabled(false);
         for (const c of fx.chunks) c.mesh.setEnabled(false);
         fx.building = null;
       }
     }
+  }
+
+  private static createOccupiedWindowEmissiveTex(scene: Scene): DynamicTexture {
+    const size = 256;
+    const tex = new DynamicTexture("buildingWindowEmisTex", size, scene, false);
+    const ctx = tex.getContext();
+
+    // High-contrast white single-pane ceiling light (no Y-flip so bright lamp sits at top of glTF UV0)
+    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    grad.addColorStop(0.0, "#ffffff");
+    grad.addColorStop(0.18, "#dfe7f0");
+    grad.addColorStop(0.45, "#4c5664");
+    grad.addColorStop(0.78, "#121822");
+    grad.addColorStop(1.0, "#080c12");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle soft darkening at left/right edges for recessed room depth
+    const sideGrad = ctx.createLinearGradient(0, 0, size, 0);
+    sideGrad.addColorStop(0.0, "rgba(0, 0, 0, 0.62)");
+    sideGrad.addColorStop(0.16, "rgba(0, 0, 0, 0.0)");
+    sideGrad.addColorStop(0.84, "rgba(0, 0, 0, 0.0)");
+    sideGrad.addColorStop(1.0, "rgba(0, 0, 0, 0.62)");
+    ctx.fillStyle = sideGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    tex.update(false);
+    return tex;
+  }
+
+  private createContactAoTexture(scene: Scene): DynamicTexture {
+    const size = 128;
+    const tex = new DynamicTexture("buildingContactAoTex", size, scene, false);
+    const ctx = tex.getContext();
+    ctx.clearRect(0, 0, size, size);
+
+    // Rectangular-soft edge fade so building bases cast crisp grounded contact darkening
+    const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.22, size * 0.5, size * 0.5, size * 0.5);
+    grad.addColorStop(0.0, "rgba(0, 0, 0, 0.72)");
+    grad.addColorStop(0.65, "rgba(0, 0, 0, 0.42)");
+    grad.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    tex.update();
+    tex.hasAlpha = true;
+    return tex;
   }
 
   private createDustPuffTexture(scene: Scene): DynamicTexture {
@@ -651,134 +1043,29 @@ export class SkylineManager {
     return tex;
   }
 
-  private createWindowTextures(scene: Scene): { diffuse: DynamicTexture; emissive: DynamicTexture } {
-    const size = 512;
-    const diffuse = new DynamicTexture("skyscraperWindowsDiff", size, scene, false);
-    const emissive = new DynamicTexture("skyscraperWindowsEmis", size, scene, false);
-    const dCtx = diffuse.getContext();
-    const eCtx = emissive.getContext();
-
-    // Moody blue-black storm steel facade on diffuse; pure black non-glowing base on emissive
-    dCtx.fillStyle = "#080d14";
-    dCtx.fillRect(0, 0, size, size);
-    eCtx.fillStyle = "#000000";
-    eCtx.fillRect(0, 0, size, size);
-
-    const cols = 8;
-    const rows = 8;
-    const cell = size / cols; // 64px square cells
-    const winSize = 40;       // Exact square window panes
-    const pad = (cell - winSize) * 0.5;
-
-    // Realistic soft bulb-white / warm & neutral office fluorescent tones
-    const officePalettes = [
-      [246, 238, 222],
-      [238, 232, 218],
-      [240, 243, 246],
-      [226, 224, 216],
-    ] as const;
-
-    let seed = 2026;
-    const rnd = () => {
-      seed = (seed * 9301 + 49297) % 233280;
-      return seed / 233280;
-    };
-
-    for (let r = 0; r < rows; r++) {
-      // Subtle floor spandrel & vertical structural mullion seams
-      dCtx.fillStyle = "#121d2b";
-      dCtx.fillRect(0, r * cell, size, 4);
-
-      const floorLit = rnd() > 0.52;
-      const [cr, cg, cb] = officePalettes[Math.floor(rnd() * officePalettes.length)];
-      let inCluster = false;
-      let clusterLength = 0;
-
-      for (let c = 0; c < cols; c++) {
-        if (r === 0) {
-          dCtx.fillStyle = "#0e1724";
-          dCtx.fillRect(c * cell, 0, 2, size);
-        }
-
-        if (floorLit && !inCluster && rnd() > 0.62) {
-          inCluster = true;
-          clusterLength = 1 + Math.floor(rnd() * 2);
-        }
-
-        const x = c * cell + pad;
-        const y = r * cell + pad;
-
-        if (inCluster && clusterLength > 0) {
-          clusterLength--;
-          if (clusterLength <= 0) inCluster = false;
-
-          const intensity = 0.50 + rnd() * 0.34;
-          const coreAlpha = Math.min(1, intensity + 0.14);
-          const edgeAlpha = intensity * 0.52;
-
-          // Ceiling-bulb radial falloff + baked outer bloom so each lit pane reads as an actual light source
-          const cx = x + winSize * 0.5;
-          const cy = y + winSize * 0.36;
-          const eGrad = eCtx.createRadialGradient(cx, cy, 2, cx, y + winSize * 0.5, winSize * 0.85);
-          eGrad.addColorStop(0, `rgba(255, 252, 244, ${coreAlpha.toFixed(2)})`);
-          eGrad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${intensity.toFixed(2)})`);
-          eGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${edgeAlpha.toFixed(2)})`);
-
-          const dGrad = dCtx.createRadialGradient(cx, cy, 2, cx, y + winSize * 0.5, winSize * 0.85);
-          dGrad.addColorStop(0, `rgba(255, 252, 244, ${Math.min(1, coreAlpha * 0.92).toFixed(2)})`);
-          dGrad.addColorStop(1, `rgba(${cr}, ${cg}, ${cb}, ${(intensity * 0.72).toFixed(2)})`);
-          dCtx.fillStyle = dGrad;
-          dCtx.fillRect(x, y, winSize, winSize);
-
-          eCtx.save();
-          eCtx.shadowBlur = 8;
-          eCtx.shadowColor = `rgba(${cr}, ${cg}, ${cb}, ${(intensity * 0.75).toFixed(2)})`;
-          eCtx.fillStyle = eGrad;
-          eCtx.fillRect(x, y, winSize, winSize);
-          eCtx.restore();
-
-          // Thin center transom bar (unshadowed) keeps architectural framing crisp
-          eCtx.fillStyle = "rgba(0, 0, 0, 0.72)";
-          eCtx.fillRect(x, y + winSize * 0.48, winSize, 2);
-        } else {
-          dCtx.fillStyle = "#192a40";
-          dCtx.fillRect(x, y, winSize, winSize);
-          dCtx.fillStyle = "rgba(48, 74, 108, 0.42)";
-          dCtx.fillRect(x, y, winSize, winSize * 0.35);
-        }
-
-        dCtx.fillStyle = "rgba(6, 10, 16, 0.65)";
-        dCtx.fillRect(x, y + winSize * 0.48, winSize, 2);
-      }
-    }
-
-    diffuse.update();
-    emissive.update();
-    diffuse.wrapU = Texture.WRAP_ADDRESSMODE;
-    diffuse.wrapV = Texture.WRAP_ADDRESSMODE;
-    emissive.wrapU = Texture.WRAP_ADDRESSMODE;
-    emissive.wrapV = Texture.WRAP_ADDRESSMODE;
-    return { diffuse, emissive };
-  }
-
   public dispose(): void {
-    this.lowRise.dispose();
-    this.midRise.dispose();
-    this.highRise.dispose();
-    this.rooftopMesh.dispose();
+    for (const m of this.allBuildingMeshes) {
+      m.dispose(false, false);
+    }
+    for (const mat of this.variantMaterials) {
+      mat.dispose();
+    }
     this.rubbleMesh.dispose();
+    this.contactAoMesh.dispose();
+    this.beaconMesh.dispose();
     for (const fx of this.collapsePool) {
-      fx.proxyMesh.dispose();
+      fx.proxyRoot.dispose();
       for (const p of fx.puffs) p.mesh.dispose();
       for (const c of fx.chunks) c.mesh.dispose();
     }
-    this.material.dispose();
-    this.rooftopMaterial.dispose();
+    this.contactAoMaterial.dispose();
+    this.contactAoTexture.dispose();
+    this.beaconMaterial.dispose();
+    this.proxyMaterial.dispose();
     this.rubbleMaterial.dispose();
     this.dustMaterial.dispose();
     this.chunkMaterial.dispose();
     this.dustTexture.dispose();
-    this.windowTexture.dispose();
     this.windowEmissiveTexture.dispose();
   }
 }

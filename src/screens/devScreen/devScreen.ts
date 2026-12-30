@@ -7,6 +7,11 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { ImportMeshAsync } from "@babylonjs/core/Loading/sceneLoader";
+import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { Material } from "@babylonjs/core/Materials/material";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { ShowInspector, type InspectorToken } from "@babylonjs/inspector";
 
 import type { GroundElevationResolver } from "../../characters/common/types";
@@ -38,6 +43,10 @@ export class DevSandboxScreen implements IGameScreen {
   private camera!: ArcRotateCamera;
   private readonly characterManager: CharacterManager;
   private inspectorToken: InspectorToken | null = null;
+  private cityPackNodes: TransformNode[] = [];
+  private cityPackMeshes: AbstractMesh[] = [];
+  private cityPackLoading: boolean = false;
+  private activeBuildingFile: string | null = null;
   private cameraTrauma: number = 0;
   private readonly baseCameraTarget: Vector3 = new Vector3(0, 44, 0);
   private readonly updateFps: (deltaTime: number) => void;
@@ -347,6 +356,7 @@ export class DevSandboxScreen implements IGameScreen {
     const btnRangedArm = document.getElementById("btn-ranged-arm");
     const btnRanged = document.getElementById("btn-ranged");
     const btnStrafeLock = document.getElementById("btn-strafe-lock");
+    const btnModernBldg = document.getElementById("btn-modern-bldg");
     const btnInspector = document.getElementById("btn-inspector");
 
     if (btnGipsy) btnGipsy.onclick = () => void this.loadCharacter("gipsy");
@@ -377,6 +387,15 @@ export class DevSandboxScreen implements IGameScreen {
         btnStrafeLock.textContent = this.wasdStrafeMode ? "WASD: Strafe" : "WASD: Free";
         btnStrafeLock.classList.toggle("active", this.wasdStrafeMode);
       };
+    }
+
+    const buildingBtns: Array<[HTMLElement | null, string, string, number | null]> = [
+      [btnModernBldg, "modern_building.glb", "Modern Bldg", 120],
+    ];
+    for (const [btn, fileName, label, targetHeight] of buildingBtns) {
+      if (!btn) continue;
+      btn.classList.toggle("active", this.activeBuildingFile === fileName);
+      btn.onclick = () => void this.toggleBuildingPreview(fileName, label, targetHeight, buildingBtns);
     }
 
     if (btnInspector) {
@@ -421,7 +440,253 @@ export class DevSandboxScreen implements IGameScreen {
     });
   }
 
+  private async toggleBuildingPreview(
+    fileName: string,
+    label: string,
+    targetHeight: number | null,
+    allBtns: Array<[HTMLElement | null, string, string, number | null]>
+  ): Promise<void> {
+    if (this.cityPackLoading) return;
+
+    const wasSame = this.activeBuildingFile === fileName;
+    this.disposeCityPack();
+    for (const [b] of allBtns) b?.classList.remove("active");
+    if (wasSame) {
+      setStatusBadge("ONLINE // READY", "ready");
+      return;
+    }
+
+    const activeBtn = allBtns.find(([, f]) => f === fileName)?.[0] ?? null;
+    this.cityPackLoading = true;
+    activeBtn?.classList.add("active");
+    setStatusBadge(`Loading ${label}...`, "loading");
+
+    try {
+      const result = await ImportMeshAsync(`/assets/${fileName}`, this.scene, {
+        onProgress: (evt) => {
+          if (evt.lengthComputable) {
+            setStatusBadge(`${label} ${Math.round((evt.loaded / evt.total) * 100)}%`, "loading");
+          }
+        },
+      });
+
+      this.activeBuildingFile = fileName;
+      this.cityPackMeshes = result.meshes;
+      this.cityPackNodes = result.transformNodes;
+      for (const m of result.meshes) {
+        m.isPickable = false;
+        m.computeWorldMatrix(true);
+      }
+
+      const report = this.buildCityPackReport(result.meshes, result.transformNodes);
+      // Normalize scale (for single buildings) and ground at Y = 0 next to Gipsy Danger
+      const glbRoot = result.meshes.find((m) => m.name === "__root__");
+      let appliedScale = 1;
+      if (glbRoot && report.packBounds) {
+        const [minX, minY, minZ] = report.packBounds.min;
+        const [maxX, , maxZ] = report.packBounds.max;
+        const rawH = report.packBounds.size[1];
+        if (targetHeight !== null && rawH > 0.001) {
+          appliedScale = targetHeight / rawH;
+          glbRoot.scaling.scaleInPlace(appliedScale);
+          glbRoot.position.x = -((minX + maxX) * 0.5) * appliedScale + 75;
+          glbRoot.position.z = -((minZ + maxZ) * 0.5) * appliedScale;
+        }
+        glbRoot.position.y -= minY * appliedScale;
+        glbRoot.computeWorldMatrix(true);
+      }
+      // Apply safe preview fixes AFTER capturing original material values in the report
+      this.applyCityPackPreviewFixes(result.meshes);
+      (window as unknown as Record<string, unknown>).__cityPackReport = { fileName, ...report };
+      console.group(`[BuildingPreview] ${fileName}`);
+      console.log(
+        `Meshes: ${report.totalMeshes} | Nodes: ${report.totalNodes} | Materials: ${report.materials.length} | Triangles: ${report.totalTriangles}`
+      );
+      console.log("Root bounds (raw before Y=0 lift):", report.packBounds);
+      console.log("Material details (original before preview fix):");
+      console.table(report.materialDetails);
+      console.table(report.groups);
+      console.table(report.meshRows.slice(0, 120));
+      if (report.meshRows.length > 120) {
+        console.log(`... ${report.meshRows.length - 120} more meshes in window.__cityPackReport.meshRows`);
+      }
+      console.groupEnd();
+
+      const sizeTxt = report.packBounds
+        ? report.packBounds.size.map((v) => Number((v * appliedScale).toFixed(1))).join(" × ") + "m"
+        : "n/a";
+      setStatusBadge(`${label.toUpperCase()} LOADED`, "ready");
+      setModelStats(`
+        ${label}: <b>${report.totalMeshes}</b> meshes | Scale: <b>${appliedScale.toFixed(3)}x</b><br/>
+        Size: <b>${sizeTxt}</b> | Tris: <b>${report.totalTriangles.toLocaleString()}</b><br/>
+        <span style="color:#38bdf8;">Inspect table in console / Inspector</span>
+      `);
+    } catch (err: unknown) {
+      activeBtn?.classList.remove("active");
+      console.error(`[BuildingPreview] ${fileName} load error:`, err);
+      setStatusBadge("LOAD ERROR", "error");
+    } finally {
+      this.cityPackLoading = false;
+    }
+  }
+
+  private applyCityPackPreviewFixes(meshes: AbstractMesh[]): void {
+    const seen = new Set<Material>();
+    for (const m of meshes) {
+      const mat = m.material;
+      if (!mat || seen.has(mat)) continue;
+      seen.add(mat);
+
+      // Render both sides of single-sided / flipped-normal walls to close backface-culled holes
+      mat.backFaceCulling = false;
+      if (mat instanceof PBRMaterial) {
+        mat.twoSidedLighting = true;
+        // Compensate for devScreen's bright studio rig (total ~6.9) so night textures aren't washed out
+        mat.directIntensity = 0.45;
+        mat.environmentIntensity = 0.65;
+        // Keep glTF transparencyMode & useAlphaFromAlbedoTexture intact so light-flare cards stay transparent
+      }
+    }
+  }
+
+  private buildCityPackReport(meshes: AbstractMesh[], nodes: TransformNode[]) {
+    const materialNames = new Set<string>();
+    const materialSeen = new Set<Material>();
+    const materialDetails: Array<Record<string, unknown>> = [];
+    let totalTriangles = 0;
+    const minAll = new Vector3(Infinity, Infinity, Infinity);
+    const maxAll = new Vector3(-Infinity, -Infinity, -Infinity);
+
+    const meshRows = meshes
+      .filter((m) => m.getTotalVertices() > 0)
+      .map((m) => {
+        const bi = m.getBoundingInfo().boundingBox;
+        const size = bi.maximumWorld.subtract(bi.minimumWorld);
+        minAll.minimizeInPlace(bi.minimumWorld);
+        maxAll.maximizeInPlace(bi.maximumWorld);
+        const tris = Math.floor(m.getTotalIndices() / 3);
+        totalTriangles += tris;
+        const mat = m.material;
+        const matName = mat?.name ?? "(none)";
+        if (mat) {
+          materialNames.add(matName);
+          if (!materialSeen.has(mat)) {
+            materialSeen.add(mat);
+            if (mat instanceof PBRMaterial) {
+              materialDetails.push({
+                name: mat.name,
+                type: "PBR",
+                backFaceCulling: mat.backFaceCulling,
+                transparencyMode: mat.transparencyMode,
+                alpha: Number(mat.alpha.toFixed(2)),
+                metallic: mat.metallic,
+                roughness: mat.roughness,
+                albedoTex: mat.albedoTexture ? mat.albedoTexture.name : null,
+                bumpTex: mat.bumpTexture ? mat.bumpTexture.name : null,
+                emissiveTex: mat.emissiveTexture ? mat.emissiveTexture.name : null,
+                metRoughTex: mat.metallicTexture ? mat.metallicTexture.name : null,
+                useAlphaFromAlbedo: mat.useAlphaFromAlbedoTexture,
+              });
+            } else {
+              materialDetails.push({
+                name: mat.name,
+                type: mat.getClassName(),
+                backFaceCulling: mat.backFaceCulling,
+                transparencyMode: mat.transparencyMode,
+                alpha: Number(mat.alpha.toFixed(2)),
+              });
+            }
+          }
+        }
+        return {
+          name: m.name,
+          parent: m.parent?.name ?? "(root)",
+          material: matName,
+          tris,
+          w: Number(size.x.toFixed(2)),
+          h: Number(size.y.toFixed(2)),
+          d: Number(size.z.toFixed(2)),
+          minY: Number(bi.minimumWorld.y.toFixed(2)),
+          cx: Number(bi.centerWorld.x.toFixed(2)),
+          cz: Number(bi.centerWorld.z.toFixed(2)),
+        };
+      });
+
+    // Summarize direct children under the glTF root (__root__) and any single-level sub-groups
+    const glbRoot = meshes.find((m) => m.name === "__root__") ?? null;
+    const topNodes: Array<TransformNode | AbstractMesh> = glbRoot
+      ? [...glbRoot.getChildTransformNodes(true), ...glbRoot.getChildMeshes(true)]
+      : nodes.filter((n) => !n.parent);
+
+    const groups = topNodes.map((node) => {
+      const childMeshes = node.getChildMeshes(false).filter((m) => m.getTotalVertices() > 0);
+      const selfMeshes =
+        "getTotalVertices" in node && (node as AbstractMesh).getTotalVertices() > 0
+          ? [node as AbstractMesh]
+          : [];
+      const all = [...selfMeshes, ...childMeshes];
+      const gMin = new Vector3(Infinity, Infinity, Infinity);
+      const gMax = new Vector3(-Infinity, -Infinity, -Infinity);
+      let tris = 0;
+      const mats = new Set<string>();
+      for (const m of all) {
+        const bi = m.getBoundingInfo().boundingBox;
+        gMin.minimizeInPlace(bi.minimumWorld);
+        gMax.maximizeInPlace(bi.maximumWorld);
+        tris += Math.floor(m.getTotalIndices() / 3);
+        if (m.material) mats.add(m.material.name);
+      }
+      const hasBounds = all.length > 0;
+      const size = hasBounds ? gMax.subtract(gMin) : Vector3.Zero();
+      return {
+        name: node.name,
+        meshes: all.length,
+        mats: Array.from(mats).join(", "),
+        tris,
+        w: hasBounds ? Number(size.x.toFixed(2)) : 0,
+        h: hasBounds ? Number(size.y.toFixed(2)) : 0,
+        d: hasBounds ? Number(size.z.toFixed(2)) : 0,
+        minY: hasBounds ? Number(gMin.y.toFixed(2)) : 0,
+      };
+    });
+
+    const packSize = Number.isFinite(minAll.x) ? maxAll.subtract(minAll) : Vector3.Zero();
+    return {
+      totalMeshes: meshRows.length,
+      totalNodes: nodes.length,
+      totalTriangles,
+      materials: Array.from(materialNames),
+      materialDetails,
+      packBounds: Number.isFinite(minAll.x)
+        ? {
+            min: [Number(minAll.x.toFixed(2)), Number(minAll.y.toFixed(2)), Number(minAll.z.toFixed(2))],
+            max: [Number(maxAll.x.toFixed(2)), Number(maxAll.y.toFixed(2)), Number(maxAll.z.toFixed(2))],
+            size: [Number(packSize.x.toFixed(2)), Number(packSize.y.toFixed(2)), Number(packSize.z.toFixed(2))],
+          }
+        : null,
+      groups,
+      meshRows,
+    };
+  }
+
+  private disposeCityPack(): void {
+    const glbRoot = this.cityPackMeshes.find((m) => m.name === "__root__");
+    if (glbRoot && !glbRoot.isDisposed()) {
+      glbRoot.dispose(false, true);
+    }
+    for (const m of this.cityPackMeshes) {
+      if (!m.isDisposed()) m.dispose(false, true);
+    }
+    for (const n of this.cityPackNodes) {
+      if (!n.isDisposed()) n.dispose(false, true);
+    }
+    this.cityPackMeshes = [];
+    this.cityPackNodes = [];
+    this.activeBuildingFile = null;
+  }
+
   public dispose(): void {
+    this.disposeCityPack();
     if (this.inspectorToken && !this.inspectorToken.isDisposed) {
       void this.inspectorToken.dispose();
     }
