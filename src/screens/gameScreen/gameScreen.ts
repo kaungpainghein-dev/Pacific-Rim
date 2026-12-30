@@ -28,6 +28,7 @@ import {
   unmountScreenSlots,
   setCharActive,
   setJaegerHeader,
+  setLoadingProgress,
   setStatusBadge,
   setModelStats,
 } from "../../ui/sharedUi";
@@ -223,9 +224,13 @@ export class GameArenaScreen implements IGameScreen {
     await yieldFrame();
 
     setStatusBadge("Deploying world...", "loading");
+    setLoadingProgress(10, "Building harbor grid...");
     this.world = await HarborWorld.createAsync(this.scene, (stage) => {
       setStatusBadge(`Deploying ${stage}...`, "loading");
+      if (stage === "Skyline buildings") setLoadingProgress(22, "Loading city skyline...");
+      else if (stage === "City streets") setLoadingProgress(42, "Populating city streets...");
     });
+    setLoadingProgress(45, "City arena ready");
     this.renderRadarMap();
 
     const charParam = new URLSearchParams(window.location.search).get("char");
@@ -636,6 +641,7 @@ export class GameArenaScreen implements IGameScreen {
         },
         (pct) => {
           setStatusBadge(`Deploying ${defLabel} ${pct}%`, "loading");
+          setLoadingProgress(45 + pct * 0.25, `Deploying ${defLabel} ${pct}%`);
         }
       );
       if ("onMissileHitCheck" in player) {
@@ -651,6 +657,7 @@ export class GameArenaScreen implements IGameScreen {
       }
       if (this.deployIntro) {
         this.deployIntro = false;
+        setLoadingProgress(90, "Preparing aerial drop...");
         this.aerialDrop = await AerialDropSequence.createAsync(this.scene, () => {
           this.cameraTrauma = 2.0;
         });
@@ -668,6 +675,7 @@ export class GameArenaScreen implements IGameScreen {
 
       // Spawn opposing AI Jaeger bot on a verified open road cell
       setStatusBadge(`Deploying ${botLabel}...`, "loading");
+      setLoadingProgress(70, `Deploying ${botLabel}...`);
       const botChar = await this.characterManager.spawnNpc(botId, {
         onFootstep: (footPos) => {
           const p = this.characterManager.player;
@@ -732,8 +740,10 @@ export class GameArenaScreen implements IGameScreen {
         this.syncCombatHud();
       }
       setStatusBadge("Compiling shaders...", "loading");
+      setLoadingProgress(95, "Compiling shaders...");
       await yieldFrame();
       await this.scene.whenReadyAsync();
+      setLoadingProgress(100, "Combat Ready");
       const def = this.characterManager.activeDefinition;
 
       setJaegerHeader(def);
