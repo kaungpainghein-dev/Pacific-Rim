@@ -3,9 +3,9 @@
   <h1>Pacific Rim: Neon Breach</h1>
   <p>A 3D Jaeger combat experience set in a destructible Hong Kong Harbor, built for the web.</p>
   <p>
-    <img src="https://img.shields.io/badge/Babylon.js-9-BB464B?style=flat&logo=babylondotjs&logoColor=white" alt="Babylon.js 9" />
-    <img src="https://img.shields.io/badge/TypeScript-7-3178C6?style=flat&logo=typescript&logoColor=white" alt="TypeScript" />
-    <img src="https://img.shields.io/badge/Vite-8-646CFF?style=flat&logo=vite&logoColor=white" alt="Vite" />
+    <img src="https://img.shields.io/badge/Babylon.js-BB464B?style=flat&logo=babylondotjs&logoColor=white" alt="Babylon.js" />
+    <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white" alt="TypeScript" />
+    <img src="https://img.shields.io/badge/Vite-646CFF?style=flat&logo=vite&logoColor=white" alt="Vite" />
   </p>
 </div>
 
