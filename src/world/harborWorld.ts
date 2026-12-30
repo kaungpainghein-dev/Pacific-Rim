@@ -10,6 +10,8 @@ import {
   type ICityLayout,
 } from "./cityLayout";
 import { CityGridManager, getGroundElevation } from "./cityGrid";
+import type { ICityMapConfig } from "./maps/cityMaps";
+import { getCityMapConfig } from "./maps/cityMaps";
 import { SkylineManager } from "./skyline";
 import { TrafficManager } from "./traffic";
 
@@ -41,16 +43,20 @@ export class HarborWorld implements IWorldEnvironment {
   /**
    * Builds world subsystems across separate animation frames so initial arena entry stays responsive.
    */
-  public static async createAsync(scene: Scene, onStage?: (stage: string) => void): Promise<HarborWorld> {
-    const layout = createCityLayout();
+  public static async createAsync(
+    scene: Scene,
+    cityMap: ICityMapConfig,
+    onStage?: (stage: string) => void
+  ): Promise<HarborWorld> {
+    const layout = createCityLayout(cityMap);
     setActiveCityLayout(layout);
 
     onStage?.("Harbor grid");
-    const cityGrid = new CityGridManager(scene, layout);
+    const cityGrid = new CityGridManager(scene, layout, cityMap.atmosphere, cityMap.terrain);
     await yieldFrame();
 
     onStage?.("Skyline buildings");
-    const skyline = await SkylineManager.createAsync(scene, layout);
+    const skyline = await SkylineManager.createAsync(scene, layout, cityMap.atmosphere.isDaylight);
     await yieldFrame();
 
     onStage?.("City streets");
@@ -129,9 +135,10 @@ export class HarborWorld implements IWorldEnvironment {
   ): { kind: "building" | "ground" | "water"; hitT: number; hitPos: Vector3; building?: IBuildingData } | null {
     const bHit = this.skyline.findBuildingSegmentHit(prevPos, currPos, 3.0);
 
-    // Sample terrain / water surface height across segment endpoints (works across flat & sloped maps)
-    const groundYPrev = Math.max(getGroundElevation(prevPos.x, prevPos.z, prevPos.y).y, prevPos.z > -45 ? WATER_SURFACE_Y : 0);
-    const groundYCurr = Math.max(getGroundElevation(currPos.x, currPos.z, currPos.y).y, currPos.z > -45 ? WATER_SURFACE_Y : 0);
+    // Sample terrain / water surface height across segment endpoints (works across flat, harbor & sloped maps)
+    const waterSurfaceAt = (z: number) => (this.layout.hasHarbor && z > -45 ? WATER_SURFACE_Y : 0);
+    const groundYPrev = Math.max(getGroundElevation(prevPos.x, prevPos.z, prevPos.y).y, waterSurfaceAt(prevPos.z));
+    const groundYCurr = Math.max(getGroundElevation(currPos.x, currPos.z, currPos.y).y, waterSurfaceAt(currPos.z));
 
     let gHitT: number | null = null;
     if (currPos.y <= groundYCurr) {
@@ -150,7 +157,10 @@ export class HarborWorld implements IWorldEnvironment {
 
     if (gHitT !== null) {
       const hitPos = Vector3.Lerp(prevPos, currPos, gHitT);
-      const isWater = hitPos.z > -45 && getGroundElevation(hitPos.x, hitPos.z, hitPos.y).y < WATER_SURFACE_Y;
+      const isWater =
+        this.layout.hasHarbor &&
+        hitPos.z > -45 &&
+        getGroundElevation(hitPos.x, hitPos.z, hitPos.y).y < WATER_SURFACE_Y;
       return {
         kind: isWater ? "water" : "ground",
         hitT: gHitT,
@@ -181,6 +191,9 @@ export class HarborWorld implements IWorldEnvironment {
   }
 }
 
-export async function createHarborWorld(scene: Scene): Promise<HarborWorld> {
-  return HarborWorld.createAsync(scene);
+export async function createHarborWorld(
+  scene: Scene,
+  cityMap: ICityMapConfig = getCityMapConfig()
+): Promise<HarborWorld> {
+  return HarborWorld.createAsync(scene, cityMap);
 }

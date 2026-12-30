@@ -11,13 +11,33 @@ import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration";
 import type { Material } from "@babylonjs/core/Materials/material";
 
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  Cancel01Icon,
+  LaptopIcon,
+  MapsIcon,
+  Rocket01Icon,
+  Settings01Icon,
+  SmartPhone01Icon,
+} from "@hugeicons/core-free-icons";
 import { CharacterManager, type CharacterId } from "../../characters/characterManager";
-import { mountScreenSlots, setLoadingProgress, unmountScreenSlots } from "../../ui/sharedUi";
+import {
+  getGraphicsPreset,
+  JAEGER_CONTROL_SPECS,
+  mountScreenSlots,
+  renderHugeIcon,
+  setGraphicsPreset,
+  setLoadingProgress,
+  unmountScreenSlots,
+  type GraphicsPreset,
+} from "../../ui/sharedUi";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "../types";
 import { HangarBay } from "./hangarBay";
 import "./hangarScreen.css";
 import hangarHudHtml from "./hangarScreen.html?raw";
 import sectorsJson from "./sectors.json";
+import { hasCityMap } from "../../world/maps/cityMaps";
 
 const HANGAR_JAEGERS: readonly CharacterId[] = ["gipsy", "obsidian"];
 const IGNITION_DURATION = 5.4;
@@ -56,6 +76,7 @@ export class HangarScreen implements IGameScreen {
   private activeCharId: CharacterId = "gipsy";
   private selectedSectorId: string = "hong-kong";
   private isMapOpen = false;
+  private isSettingsOpen = false;
   private isIgniting = false;
   private ignitionElapsed = 0;
   private keyHandler: ((ev: KeyboardEvent) => void) | null = null;
@@ -197,33 +218,115 @@ export class HangarScreen implements IGameScreen {
     const btnNext = document.getElementById("btn-hangar-next");
     const btnDeploy = document.getElementById("btn-hangar-deploy");
     const btnDev = document.getElementById("btn-hangar-dev");
+    const btnSettings = document.getElementById("btn-hangar-settings");
+    const injectIcon = (id: string, icon: Parameters<typeof renderHugeIcon>[0], size: number = 14) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = renderHugeIcon(icon, size, "hangar-settings-icon");
+    };
+    injectIcon("hangar-dev-icon-slot", ArrowLeft01Icon, 14);
+    injectIcon("hangar-settings-icon-slot", Settings01Icon, 14);
+    injectIcon("hangar-map-icon-slot", MapsIcon, 15);
+    injectIcon("hangar-deploy-icon-slot", Rocket01Icon, 15);
+    injectIcon("gfx-high-icon-slot", LaptopIcon, 16);
+    injectIcon("gfx-low-icon-slot", SmartPhone01Icon, 16);
+    injectIcon("btn-hangar-prev", ArrowLeft01Icon, 28);
+    injectIcon("btn-hangar-next", ArrowRight01Icon, 28);
+    injectIcon("btn-map-close", Cancel01Icon, 16);
+    injectIcon("btn-settings-close", Cancel01Icon, 16);
+    const btnSettingsClose = document.getElementById("btn-settings-close");
+    const settingsBackdrop = document.getElementById("hangar-settings-backdrop");
+    const btnGfxHigh = document.getElementById("btn-gfx-high");
+    const btnGfxLow = document.getElementById("btn-gfx-low");
     const btnMapClose = document.getElementById("btn-map-close");
     const btnMapDeploy = document.getElementById("btn-map-deploy");
 
     if (btnPrev) btnPrev.onclick = () => void this.cycleJaeger(-1);
     if (btnNext) btnNext.onclick = () => void this.cycleJaeger(1);
     if (btnDeploy) btnDeploy.onclick = () => this.openTacticalMap();
-    if (btnDev) btnDev.onclick = () => { if (!this.isIgniting) this.onBackToDev(); };
+    if (btnDev) btnDev.onclick = () => {
+      if (this.isIgniting) return;
+      this.closeSettings();
+      this.onBackToDev();
+    };
+    if (btnSettings) btnSettings.onclick = () => this.openSettings();
+    if (btnSettingsClose) btnSettingsClose.onclick = () => this.closeSettings();
+    if (settingsBackdrop) {
+      settingsBackdrop.onclick = (ev) => {
+        if (ev.target === settingsBackdrop) this.closeSettings();
+      };
+    }
+    if (btnGfxHigh) btnGfxHigh.onclick = () => this.applyGraphicsPreset("high");
+    if (btnGfxLow) btnGfxLow.onclick = () => this.applyGraphicsPreset("low");
     if (btnMapClose) btnMapClose.onclick = () => this.closeTacticalMap();
     if (btnMapDeploy) btnMapDeploy.onclick = () => {
+      if (!hasCityMap(this.selectedSectorId)) return;
       this.closeTacticalMap();
       this.startIgnition();
     };
 
     this.renderSectorPins();
+    this.syncSettingsUi();
 
     this.keyHandler = (ev: KeyboardEvent) => {
       if (this.isIgniting) return;
-      if (ev.key === "Escape" && this.isMapOpen) {
-        this.closeTacticalMap();
-        return;
+      if (ev.key === "Escape") {
+        if (this.isSettingsOpen) {
+          this.closeSettings();
+          return;
+        }
+        if (this.isMapOpen) {
+          this.closeTacticalMap();
+          return;
+        }
       }
-      if (this.isMapOpen) return;
+      if (this.isMapOpen || this.isSettingsOpen) return;
       if (ev.key === "ArrowLeft") void this.cycleJaeger(-1);
       if (ev.key === "ArrowRight") void this.cycleJaeger(1);
     };
     window.addEventListener("keydown", this.keyHandler);
     this.selectSector(this.selectedSectorId);
+  }
+
+  private openSettings(): void {
+    if (this.isIgniting || this.isMapOpen) return;
+    this.isSettingsOpen = true;
+    const backdrop = document.getElementById("hangar-settings-backdrop");
+    if (backdrop) backdrop.hidden = false;
+    document.getElementById("hangar-hud")?.classList.add("is-settings-open");
+    this.syncSettingsUi();
+  }
+
+  private closeSettings(): void {
+    this.isSettingsOpen = false;
+    const backdrop = document.getElementById("hangar-settings-backdrop");
+    if (backdrop) backdrop.hidden = true;
+    document.getElementById("hangar-hud")?.classList.remove("is-settings-open");
+  }
+
+  private applyGraphicsPreset(preset: GraphicsPreset): void {
+    setGraphicsPreset(preset);
+    this.engine.setHardwareScalingLevel(preset === "low" ? 1.25 : 1);
+    this.syncSettingsUi();
+  }
+
+  private syncSettingsUi(): void {
+    const preset = getGraphicsPreset();
+    document.getElementById("btn-gfx-high")?.classList.toggle("active", preset === "high");
+    document.getElementById("btn-gfx-low")?.classList.toggle("active", preset === "low");
+
+    const nameEl = document.getElementById("settings-jaeger-name");
+    if (nameEl) nameEl.textContent = this.characterManager.activeDefinition.displayName.toUpperCase();
+
+    const listEl = document.getElementById("settings-controls-list");
+    if (listEl) {
+      const spec = JAEGER_CONTROL_SPECS[this.activeCharId];
+      listEl.innerHTML = spec.rows
+        .map(
+          (r) =>
+            `<div class="settings-ctrl-item"><span class="settings-ctrl-key">${r.key}</span><span class="settings-ctrl-action">${r.action}</span></div>`
+        )
+        .join("");
+    }
   }
 
   private openTacticalMap(): void {
@@ -247,9 +350,10 @@ export class HangarScreen implements IGameScreen {
     if (!layer) return;
     layer.innerHTML = "";
     for (const sector of SECTORS) {
+      const isAvailable = hasCityMap(sector.id);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "sector-pin";
+      btn.className = isAvailable ? "sector-pin" : "sector-pin is-safe";
       btn.dataset.sector = sector.id;
       btn.style.left = `${sector.xPct}%`;
       btn.style.top = `${sector.yPct}%`;
@@ -266,16 +370,25 @@ export class HangarScreen implements IGameScreen {
     document.querySelectorAll<HTMLButtonElement>(".sector-pin").forEach((pin) => {
       pin.classList.toggle("active", pin.dataset.sector === sector.id);
     });
+    const isAvailable = hasCityMap(sector.id);
     const setText = (id: string, val: string) => {
       const el = document.getElementById(id);
       if (el) el.textContent = val;
     };
-    setText("briefing-threat", sector.threat);
+    const badgeEl = document.getElementById("briefing-threat");
+    if (badgeEl) {
+      badgeEl.textContent = isAvailable ? sector.threat : "SAFE ZONE";
+      badgeEl.classList.toggle("is-safe", !isAvailable);
+    }
     setText("briefing-city", sector.city);
-    setText("briefing-kaiju", sector.kaiju);
+    setText("briefing-kaiju", isAvailable ? sector.kaiju : "NO ACTIVE BREACH");
     setText("briefing-zone", sector.zone);
     setText("briefing-jaeger", this.characterManager.activeDefinition.displayName.toUpperCase());
-    setText("briefing-note", sector.note);
+    setText("briefing-note", isAvailable ? sector.note : "Sector secure. Map deployment not yet available.");
+    const deployBtn = document.getElementById("btn-map-deploy") as HTMLButtonElement | null;
+    if (deployBtn) {
+      deployBtn.disabled = !isAvailable;
+    }
   }
 
   private startIgnition(): void {
@@ -355,6 +468,7 @@ export class HangarScreen implements IGameScreen {
 
       const def = this.characterManager.activeDefinition;
       if (nameEl) nameEl.textContent = def.displayName;
+      if (this.isSettingsOpen) this.syncSettingsUi();
     } catch (err) {
       console.error("[Hangar] Load error:", err);
     } finally {
@@ -387,6 +501,11 @@ export class HangarScreen implements IGameScreen {
       "btn-hangar-next",
       "btn-hangar-deploy",
       "btn-hangar-dev",
+      "btn-hangar-settings",
+      "btn-settings-close",
+      "hangar-settings-backdrop",
+      "btn-gfx-high",
+      "btn-gfx-low",
       "btn-map-close",
       "btn-map-deploy",
     ]) {

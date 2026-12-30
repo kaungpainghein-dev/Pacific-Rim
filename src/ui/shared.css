@@ -162,11 +162,30 @@ button.active {
   align-items: center;
   gap: 6px;
 }
+#btn-toggle-sidebar, #btn-fullscreen {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
 #btn-toggle-sidebar, #btn-pause-arena, #btn-fullscreen {
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   padding: 5px 10px;
   font-size: 11px;
   background: #0a101c;
   border: 1px solid rgba(56, 189, 248, 0.25);
+}
+#btn-fullscreen {
+  padding: 5px 7px;
+}
+.ui-btn-icon {
+  flex-shrink: 0;
+  display: block;
+}
+body.game-mode #btn-pause-arena {
+  display: inline-flex;
 }
 #btn-fullscreen.active {
   background: #0284c7;

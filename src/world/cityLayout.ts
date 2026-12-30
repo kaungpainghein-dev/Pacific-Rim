@@ -2,10 +2,8 @@ import {
   BUILDING_VARIANT_SPECS,
   type BuildingVariantId,
 } from "./buildingKitMetaData";
+import type { ICityMapConfig } from "./maps/cityMaps";
 import {
-  GRID_CELL_SIZE,
-  GRID_COLS,
-  GRID_ROWS,
   SEAWALL_DECK_Y,
   SEAWALL_Z,
 } from "./types";
@@ -44,6 +42,7 @@ export interface ISidewalkRect {
   readonly cz: number;
   readonly width: number;
   readonly depth: number;
+  readonly isGrass?: boolean;
 }
 
 export interface ICityLayout {
@@ -52,6 +51,7 @@ export interface ICityLayout {
   readonly cellSize: number;
   readonly originX: number; // Center X of col 0
   readonly originZ: number; // Center Z of row 0
+  readonly hasHarbor: boolean;
   /** 0 = building cell, 1 = uniform road cell, 2 = empty block lot (walkable plaza, not road) */
   readonly grid: number[][];
   readonly buildings: IBuildingData[];
@@ -97,20 +97,21 @@ export function isCellWalkable(layout: ICityLayout, row: number, col: number): b
 let lastAutoSeed = -1;
 
 /**
- * Generates a city grid where 1 = fixed uniform avenues (row % 3 === 0 || col % 3 === 0),
- * 0 = building cell, and 2 = open plaza lot inside a block when fewer than 4 buildings spawn.
+ * Builds a city layout from a predefined city map JSON using the exact 2x2 bay rule:
+ * 1 = road, 0 = building cell (paired into 2x1 / 1x2 modern_building.glb), 2 = open plaza lot.
+ * Building heights are rolled dynamically within the city's [min, max] height range.
  */
-export function createCityLayout(seed?: number): ICityLayout {
+export function createCityLayout(cityMap: ICityMapConfig, seed?: number): ICityLayout {
   if (seed === undefined) {
-    // Guarantee consecutive resets generate distinct layouts
+    // Guarantee consecutive resets generate distinct building heights/orientations
     seed = (Math.max(0, lastAutoSeed) + 1 + Math.floor(Math.random() * 99998)) % 233280;
     lastAutoSeed = seed;
   }
-  const cols = GRID_COLS;
-  const rows = GRID_ROWS;
-  const cellSize = GRID_CELL_SIZE;
-  const originX = -((cols - 1) * cellSize) / 2; // -288 for 13 cols @ 48m
-  const originZ = SEAWALL_Z - cellSize / 2;     // -69 (row 0 hugs harbor ramp crest)
+  const cols = cityMap.grid.cols;
+  const rows = cityMap.grid.rows;
+  const cellSize = cityMap.grid.cellSize;
+  const originX = -((cols - 1) * cellSize) / 2;
+  const originZ = SEAWALL_Z - cellSize / 2;
 
   let s = (seed % 233280) + 1;
   const rnd = () => {
@@ -118,40 +119,8 @@ export function createCityLayout(seed?: number): ICityLayout {
     return s / 233280;
   };
 
-  // Fixed uniform street grid (1); interior 2x2 block cells default to empty plaza (2)
-  const grid: number[][] = Array.from({ length: rows }, (_, r) =>
-    Array.from({ length: cols }, (__, c) => (r % 3 === 0 || c % 3 === 0 ? 1 : 2))
-  );
-
-  // Interior 2x2 bays sit at rows (1..2), (4..5), (7..8) and cols (1..2), (4..5), (7..8), (10..11)
-  for (let br = 1; br + 1 < rows; br += 3) {
-    for (let bc = 1; bc + 1 < cols; bc += 3) {
-      const roll = rnd();
-      if (roll < 0.36) {
-        // 4-building merged block (2x2)
-        grid[br][bc] = 0;
-        grid[br][bc + 1] = 0;
-        grid[br + 1][bc] = 0;
-        grid[br + 1][bc + 1] = 0;
-      } else if (roll < 0.58) {
-        // 2-building horizontal pair (2x1), remaining 2 cells stay empty lot (2)
-        const rOff = rnd() < 0.5 ? 0 : 1;
-        grid[br + rOff][bc] = 0;
-        grid[br + rOff][bc + 1] = 0;
-      } else if (roll < 0.78) {
-        // 2-building vertical pair (1x2), remaining 2 cells stay empty lot (2)
-        const cOff = rnd() < 0.5 ? 0 : 1;
-        grid[br][bc + cOff] = 0;
-        grid[br + 1][bc + cOff] = 0;
-      } else if (roll < 0.94) {
-        // Single building (1x1), remaining 3 cells stay empty lot (2) — never turned into road
-        const rOff = rnd() < 0.5 ? 0 : 1;
-        const cOff = rnd() < 0.5 ? 0 : 1;
-        grid[br + rOff][bc + cOff] = 0;
-      }
-      // Remaining ~6%: open concrete plaza block (all 4 cells stay 2)
-    }
-  }
+  // Clone predefined 2D grid from city JSON so fallback downgrades (1x1 -> 2) never mutate the source config
+  const grid: number[][] = cityMap.grid.cells.map((row) => [...row]);
 
   const buildings: IBuildingData[] = [];
   const buildingAt: Array<Array<IBuildingData | null>> = Array.from({ length: rows }, () =>
@@ -159,12 +128,13 @@ export function createCityLayout(seed?: number): ICityLayout {
   );
 
   let nextId = 0;
-  const pickHeight = (variantId: BuildingVariantId, avgRow: number): number => {
-    const spec = BUILDING_VARIANT_SPECS[variantId];
-    // Weight front harbor rows toward medium heights while keeping every tower >= 90m (~1x Jaeger)
+  const minHeight = cityMap.buildingHeight.min;
+  const maxHeight = cityMap.buildingHeight.max;
+  const pickHeight = (avgRow: number): number => {
+    // Weight front harbor rows toward medium heights while keeping every tower within the city range
     const rowT = Math.max(0, Math.min(1, avgRow / Math.max(1, rows - 2)));
     const t = Math.min(1, Math.max(0, rnd() * 0.72 + rowT * 0.28));
-    return Math.round(spec.minHeight + (spec.maxHeight - spec.minHeight) * t);
+    return Math.round(minHeight + (maxHeight - minHeight) * t);
   };
 
   const addBuilding = (
@@ -188,7 +158,7 @@ export function createCityLayout(seed?: number): ICityLayout {
     const modelDepth = spec.longFootprint;
     const width = swapped ? modelDepth : modelWidth;
     const depth = swapped ? modelWidth : modelDepth;
-    const height = pickHeight(variantId, avgRow);
+    const height = pickHeight(avgRow);
     const archetype: BuildingArchetype = height >= 122 ? "high" : "mid";
     const maxHp = variantId === "modern" ? 260 : 185;
 
@@ -282,9 +252,11 @@ export function createCityLayout(seed?: number): ICityLayout {
         }
         spanR++;
       }
+      let hasBuilding = false;
       for (let rr = r; rr < r + spanR; rr++) {
         for (let cc = c; cc < c + spanC; cc++) {
           visited[rr][cc] = true;
+          if (grid[rr][cc] === 0) hasBuilding = true;
         }
       }
       const padMargin = 3.0;
@@ -297,13 +269,14 @@ export function createCityLayout(seed?: number): ICityLayout {
         cz: (minZ + maxZ) * 0.5,
         width: maxX - minX,
         depth: maxZ - minZ,
+        isGrass: !hasBuilding,
       });
     }
   }
 
-  // Pick a guaranteed open road intersection near middle-back city for enemy spawn
-  const spawnCol = Math.min(cols - 1, 6);
-  const spawnRow = Math.min(rows - 1, 6);
+  // Use the predefined road intersection from city JSON for enemy spawn
+  const spawnCol = Math.max(0, Math.min(cols - 1, cityMap.spawnPoint.col));
+  const spawnRow = Math.max(0, Math.min(rows - 1, cityMap.spawnPoint.row));
   const spawnPoint = {
     x: originX + spawnCol * cellSize,
     z: originZ - spawnRow * cellSize,
@@ -315,6 +288,7 @@ export function createCityLayout(seed?: number): ICityLayout {
     cellSize,
     originX,
     originZ,
+    hasHarbor: cityMap.terrain?.hasHarbor ?? true,
     grid,
     buildings,
     buildingAt,

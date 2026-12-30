@@ -19,11 +19,14 @@ import { JaegerBotController } from "../../ai/jaegerBot";
 import { CombatSystem } from "../../combat/combatSystem";
 import type { CombatSide, MatchResult } from "../../combat/types";
 import { HarborWorld } from "../../world/harborWorld";
+import { getCityMapConfig, type ICityMapConfig } from "../../world/maps/cityMaps";
 import { StormSky } from "../../world/stormSky";
 import { getGroundElevation } from "../../world/cityGrid";
-import { HARBOR_RAMP_START_Z, SEAWALL_Z } from "../../world/types";
+import { HARBOR_RAMP_START_Z, SEABED_Y, SEAWALL_DECK_Y, SEAWALL_Z } from "../../world/types";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "../types";
 import {
+  getGraphicsPreset,
+  JAEGER_CONTROL_SPECS,
   mountScreenSlots,
   unmountScreenSlots,
   setCharActive,
@@ -49,51 +52,10 @@ const BACK_OFFSET_RIGHT = 12.0;
 const DEFAULT_TPS_RADIUS = 118;
 const DEFAULT_TPS_BETA = Math.PI / 2.25;
 const RADAR_CANVAS_SIZE = 512;
-const RADAR_WORLD_CENTER_Z = -220;
-const RADAR_PX_PER_M = 0.5;
+const DEFAULT_RADAR_WORLD_CENTER_Z = -220;
+const DEFAULT_RADAR_PX_PER_M = 0.5;
 const OPERATOR_MISSION_TEXT =
   "An unidentified Kaiju-level virus has infected our Jaeger. To save the city, neutralize the infected Jaeger and come home safely.";
-
-const JAEGER_CONTROL_SPECS: Record<
-  CharacterId,
-  {
-    armSub: string;
-    fireSub: string | null;
-    meleeSub: string;
-    rows: readonly { key: string; action: string }[];
-  }
-> = {
-  gipsy: {
-    armSub: "Plasma",
-    fireSub: "Fire",
-    meleeSub: "Punch",
-    rows: [
-      { key: "WASD · Arrows", action: "Move" },
-      { key: "Q", action: "Toggle Sprint" },
-      { key: "F + Move", action: "Lateral Dodge" },
-      { key: "G (Hold)", action: "Armored Guard" },
-      { key: "Space", action: "Power Punch" },
-      { key: "E", action: "Arm Plasma" },
-      { key: "R", action: "Fire Plasma" },
-      { key: "Esc", action: "Pause" },
-    ],
-  },
-  obsidian: {
-    armSub: "Missiles",
-    fireSub: "Fire",
-    meleeSub: "Slash",
-    rows: [
-      { key: "WASD · Arrows", action: "Move" },
-      { key: "Q", action: "Toggle Sprint" },
-      { key: "F + Move", action: "Lateral Dodge" },
-      { key: "G (Hold)", action: "Dual-Blade Guard" },
-      { key: "Space", action: "2-Hit Sword Combo" },
-      { key: "E", action: "Open Missile Pods" },
-      { key: "R", action: "Fire Missiles" },
-      { key: "Esc", action: "Pause" },
-    ],
-  },
-};
 
 export class GameArenaScreen implements IGameScreen {
   public readonly id: ScreenId = "game";
@@ -103,6 +65,7 @@ export class GameArenaScreen implements IGameScreen {
   private canvas: HTMLCanvasElement;
   private readonly onExit?: () => void;
   private readonly initialChar?: CharacterId;
+  private readonly cityMap: ICityMapConfig;
   private deployIntro: boolean;
   private aerialDrop: AerialDropSequence | null = null;
   private completedDrop: AerialDropSequence | null = null;
@@ -158,9 +121,11 @@ export class GameArenaScreen implements IGameScreen {
   private enemyHpHud: HTMLElement | null = null;
   private enemyHpName: HTMLElement | null = null;
   private enemyHpFill: HTMLElement | null = null;
+  private matchBackdrop: HTMLElement | null = null;
   private matchModal: HTMLElement | null = null;
   private matchTitle: HTMLElement | null = null;
   private matchSub: HTMLElement | null = null;
+  private pauseBackdrop: HTMLElement | null = null;
   private pauseModal: HTMLElement | null = null;
   private pauseMainView: HTMLElement | null = null;
   private pauseControlsView: HTMLElement | null = null;
@@ -175,6 +140,8 @@ export class GameArenaScreen implements IGameScreen {
   private operatorTypeTimer: number | null = null;
   private operatorHideTimer: number | null = null;
   private radarRadiusPx: number = 58;
+  private radarWorldCenterZ: number = DEFAULT_RADAR_WORLD_CENTER_Z;
+  private radarPxPerM: number = DEFAULT_RADAR_PX_PER_M;
   private isPaused: boolean = false;
   private pauseKeyHandler: ((ev: KeyboardEvent) => void) | null = null;
   private lastPlayerHp: number = -1;
@@ -188,13 +155,15 @@ export class GameArenaScreen implements IGameScreen {
     canvas: HTMLCanvasElement,
     onExit?: () => void,
     initialChar?: CharacterId,
-    deployIntro: boolean = false
+    deployIntro: boolean = false,
+    sectorId?: string
   ) {
     this.engine = engine;
     this.canvas = canvas;
     this.onExit = onExit;
     this.initialChar = initialChar;
     this.deployIntro = deployIntro;
+    this.cityMap = getCityMapConfig(sectorId);
     this.updateFps = createFpsDetector(this.engine);
     this.scene = new Scene(this.engine);
     this.scene.skipPointerMovePicking = true;
@@ -203,15 +172,16 @@ export class GameArenaScreen implements IGameScreen {
     this.resizeObserver = this.engine.onResizeObservable.add(() => this.syncViewportSize());
     this.characterManager = new CharacterManager(this.scene);
 
-    // Dark Pacific storm-night atmosphere (sky horizon & aerial depth haze)
-    this.scene.clearColor = new Color4(0.014, 0.028, 0.060, 1.0);
+    // Apply city atmosphere from predefined map JSON
+    const atm = this.cityMap.atmosphere;
+    this.scene.clearColor = new Color4(atm.clearColor[0], atm.clearColor[1], atm.clearColor[2], 1.0);
     this.scene.fogMode = Scene.FOGMODE_EXP2;
-    this.scene.fogDensity = 0.00175;
-    this.scene.fogColor = new Color3(0.025, 0.052, 0.105);
+    this.scene.fogDensity = atm.fogDensity;
+    this.scene.fogColor = new Color3(atm.fogColor[0], atm.fogColor[1], atm.fogColor[2]);
     this.scene.imageProcessingConfiguration.toneMappingEnabled = true;
     this.scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-    this.scene.imageProcessingConfiguration.contrast = 1.12;
-    this.scene.imageProcessingConfiguration.exposure = 1.08;
+    this.scene.imageProcessingConfiguration.contrast = atm.contrast;
+    this.scene.imageProcessingConfiguration.exposure = atm.exposure;
   }
 
   public async init(): Promise<void> {
@@ -224,8 +194,8 @@ export class GameArenaScreen implements IGameScreen {
     await yieldFrame();
 
     setStatusBadge("Deploying world...", "loading");
-    setLoadingProgress(10, "Building harbor grid...");
-    this.world = await HarborWorld.createAsync(this.scene, (stage) => {
+    setLoadingProgress(10, `Building ${this.cityMap.name.toLowerCase()}...`);
+    this.world = await HarborWorld.createAsync(this.scene, this.cityMap, (stage) => {
       setStatusBadge(`Deploying ${stage}...`, "loading");
       if (stage === "Skyline buildings") setLoadingProgress(22, "Loading city skyline...");
       else if (stage === "City streets") setLoadingProgress(42, "Populating city streets...");
@@ -243,8 +213,8 @@ export class GameArenaScreen implements IGameScreen {
     this.updateFps(deltaTime);
     if (this.isPaused) return;
     const lightning = this.stormSky?.update(deltaTime) ?? 0;
-    if (this.moonLight) {
-      this.moonLight.intensity = 1.10 + lightning * 1.45;
+    if (this.moonLight && this.cityMap.atmosphere.lightning) {
+      this.moonLight.intensity = this.cityMap.atmosphere.keyIntensity + lightning * 1.45;
     }
     if (this.world) {
       this.world.update(deltaTime);
@@ -499,60 +469,79 @@ export class GameArenaScreen implements IGameScreen {
     this.camera.lowerRadiusLimit = 24;
     this.camera.upperRadiusLimit = 400;
     this.camera.minZ = 4.0;
-    this.camera.maxZ = 2200;
+    this.camera.maxZ = 3400;
   }
 
   private initLighting(): void {
+    const atm = this.cityMap.atmosphere;
     this.scene.createDefaultEnvironment({ createSkybox: false, createGround: false });
-    this.scene.environmentIntensity = 0.68;
+    this.scene.environmentIntensity = atm.environmentIntensity;
 
     const ambientLight = new HemisphericLight("arenaAmbient", new Vector3(0, 1, 0), this.scene);
-    ambientLight.intensity = 0.46;
-    ambientLight.diffuse = new Color3(0.30, 0.48, 0.78);
-    ambientLight.groundColor = new Color3(0.08, 0.12, 0.20);
+    ambientLight.intensity = atm.ambientIntensity;
+    ambientLight.diffuse = new Color3(atm.ambientDiffuse[0], atm.ambientDiffuse[1], atm.ambientDiffuse[2]);
+    ambientLight.groundColor = new Color3(atm.ambientGround[0], atm.ambientGround[1], atm.ambientGround[2]);
 
-    const moonLight = new DirectionalLight("moonLight", new Vector3(-0.45, -1.0, -0.75).normalize(), this.scene);
+    const moonLight = new DirectionalLight(
+      "moonLight",
+      new Vector3(atm.keyDirection[0], atm.keyDirection[1], atm.keyDirection[2]).normalize(),
+      this.scene
+    );
     moonLight.position = new Vector3(80, 180, 100);
-    moonLight.intensity = 1.10;
-    moonLight.diffuse = new Color3(0.58, 0.76, 0.98);
+    moonLight.intensity = atm.keyIntensity;
+    moonLight.diffuse = new Color3(atm.keyColor[0], atm.keyColor[1], atm.keyColor[2]);
     this.moonLight = moonLight;
 
     const rimLight = new DirectionalLight("stormRim", new Vector3(0.85, -0.45, 0.65).normalize(), this.scene);
     rimLight.position = new Vector3(-120, 100, -110);
-    rimLight.intensity = 0.75;
-    rimLight.diffuse = new Color3(0.28, 0.60, 0.95);
+    rimLight.intensity = atm.rimIntensity;
+    rimLight.diffuse = new Color3(atm.rimColor[0], atm.rimColor[1], atm.rimColor[2]);
 
-    // Twin shoulder-mounted Jaeger spotlights (created BEFORE world materials freeze at maxSimultaneousLights = 5)
-    for (const side of ["left", "right"] as const) {
-      const spot = new SpotLight(
-        `jaegerSearchLight_${side}`,
-        new Vector3(side === "left" ? -9 : 9, 62, 12),
-        new Vector3(0, -0.14, -1).normalize(),
-        Math.PI / 3.2,
-        2.0,
-        this.scene
-      );
-      spot.falloffType = Light.FALLOFF_STANDARD;
-      spot.diffuse = new Color3(0.92, 0.96, 1.0);
-      spot.specular = new Color3(0.55, 0.62, 0.72);
-      spot.range = 420;
-      spot.intensity = 2.8;
-      this.searchLights.push(spot);
+    // Twin shoulder-mounted Jaeger spotlights (night maps only; keep disabled in daylight)
+    if (atm.searchLights) {
+      for (const side of ["left", "right"] as const) {
+        const spot = new SpotLight(
+          `jaegerSearchLight_${side}`,
+          new Vector3(side === "left" ? -9 : 9, 62, 12),
+          new Vector3(0, -0.14, -1).normalize(),
+          Math.PI / 3.2,
+          2.0,
+          this.scene
+        );
+        spot.falloffType = Light.FALLOFF_STANDARD;
+        spot.diffuse = new Color3(0.92, 0.96, 1.0);
+        spot.specular = new Color3(0.55, 0.62, 0.72);
+        spot.range = 420;
+        spot.intensity = 2.8;
+        this.searchLights.push(spot);
+      }
     }
 
-    // Dedicated Jaeger key/fill so PBR armor stays legible without brightening the night city
-    const heroLight = new DirectionalLight("heroKeyFill", new Vector3(-0.30, -0.65, -1.0).normalize(), this.scene);
+    // Dedicated Jaeger key/fill so PBR armor reveals its true painted color cleanly
+    const heroLight = new DirectionalLight(
+      "heroKeyFill",
+      (atm.isDaylight
+        ? new Vector3(-0.32, -0.78, -0.54)
+        : new Vector3(-0.30, -0.65, -1.0)
+      ).normalize(),
+      this.scene
+    );
     heroLight.position = new Vector3(60, 140, 140);
-    heroLight.intensity = 1.35;
-    heroLight.diffuse = new Color3(0.80, 0.88, 1.0);
+    heroLight.intensity = atm.isDaylight ? 2.6 : 1.35;
+    heroLight.diffuse = atm.isDaylight
+      ? new Color3(1.0, 0.97, 0.92)
+      : new Color3(0.80, 0.88, 1.0);
     heroLight.setEnabled(false);
     this.heroLight = heroLight;
 
-    this.stormSky = new StormSky(this.scene);
+    this.stormSky = new StormSky(this.scene, atm);
+
+    const isLow = getGraphicsPreset() === "low";
+    this.engine.setHardwareScalingLevel(isLow ? 1.25 : 1);
 
     const glow = new GlowLayer("plasmaGlow", this.scene, {
-      mainTextureFixedSize: 128,
-      blurKernelSize: 6,
+      mainTextureFixedSize: isLow ? 64 : 128,
+      blurKernelSize: isLow ? 4 : 6,
     });
     glow.intensity = 1.05;
     glow.setExcludedByDefault(true);
@@ -658,9 +647,14 @@ export class GameArenaScreen implements IGameScreen {
       if (this.deployIntro) {
         this.deployIntro = false;
         setLoadingProgress(90, "Preparing aerial drop...");
-        this.aerialDrop = await AerialDropSequence.createAsync(this.scene, () => {
-          this.cameraTrauma = 2.0;
-        });
+        const dropLandingY = this.cityMap.terrain?.hasHarbor ?? true ? SEABED_Y : SEAWALL_DECK_Y;
+        this.aerialDrop = await AerialDropSequence.createAsync(
+          this.scene,
+          () => {
+            this.cameraTrauma = 2.0;
+          },
+          dropLandingY
+        );
         this.aerialDrop.initPlayerPose(player);
         document.body.classList.add("cinematic-intro");
         for (const m of player.meshes) {
@@ -717,6 +711,25 @@ export class GameArenaScreen implements IGameScreen {
       botChar.position.set(botSpawn.x, botSpawn.y, botSpawn.z);
       botChar.rotation.y = Math.PI;
       this.enemyBot = new JaegerBotController(botChar);
+
+      if (this.cityMap.atmosphere.isDaylight) {
+        // Cap metallic at 0.50 (matches Hangar) so glTF metallic=1.0 armor reveals its true painted color under sun
+        const seenMats = new Set<object>();
+        for (const m of [...player.meshes, ...botChar.meshes]) {
+          const mat = m.material as {
+            metallic?: number | null;
+            environmentIntensity?: number;
+            directIntensity?: number;
+          } | null;
+          if (!mat || seenMats.has(mat)) continue;
+          seenMats.add(mat);
+          if ("metallic" in mat && (mat.metallic === null || mat.metallic === undefined || mat.metallic > 0.50)) {
+            mat.metallic = 0.50;
+          }
+          if ("environmentIntensity" in mat) mat.environmentIntensity = 1.55;
+          if ("directIntensity" in mat) mat.directIntensity = 1.45;
+        }
+      }
 
       if (this.heroLight) {
         this.heroLight.includedOnlyMeshes = [...player.meshes, ...botChar.meshes];
@@ -864,9 +877,11 @@ export class GameArenaScreen implements IGameScreen {
     this.enemyHpHud = document.getElementById("enemy-hp-hud");
     this.enemyHpName = document.getElementById("enemy-hp-name");
     this.enemyHpFill = document.getElementById("enemy-hp-fill");
+    this.matchBackdrop = document.getElementById("match-result-backdrop");
     this.matchModal = document.getElementById("match-result-modal");
     this.matchTitle = document.getElementById("match-result-title");
     this.matchSub = document.getElementById("match-result-sub");
+    this.pauseBackdrop = document.getElementById("pause-backdrop");
     this.pauseModal = document.getElementById("pause-modal");
     this.pauseMainView = document.getElementById("pause-main-view");
     this.pauseControlsView = document.getElementById("pause-controls-view");
@@ -890,23 +905,34 @@ export class GameArenaScreen implements IGameScreen {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    const citySpanX = layout.cols * layout.cellSize;
+    const citySpanZ = layout.rows * layout.cellSize;
+    const maxSpan = Math.max(citySpanX, citySpanZ);
+    this.radarPxPerM = Math.min(DEFAULT_RADAR_PX_PER_M, (RADAR_CANVAS_SIZE * 0.86) / Math.max(1, maxSpan));
+    this.radarWorldCenterZ = layout.originZ - (layout.rows - 1) * layout.cellSize * 0.5;
+
     const half = RADAR_CANVAS_SIZE * 0.5;
-    const toX = (wx: number) => half - wx * RADAR_PX_PER_M;
-    const toY = (wz: number) => half + (wz - RADAR_WORLD_CENTER_Z) * RADAR_PX_PER_M;
+    const toX = (wx: number) => half - wx * this.radarPxPerM;
+    const toY = (wz: number) => half + (wz - this.radarWorldCenterZ) * this.radarPxPerM;
 
-    ctx.fillStyle = "#071326";
-    ctx.fillRect(0, 0, RADAR_CANVAS_SIZE, RADAR_CANVAS_SIZE);
+    if (layout.hasHarbor) {
+      ctx.fillStyle = "#071326";
+      ctx.fillRect(0, 0, RADAR_CANVAS_SIZE, RADAR_CANVAS_SIZE);
 
-    const seawallY = toY(SEAWALL_Z);
-    const rampY = toY(HARBOR_RAMP_START_Z);
-    ctx.fillStyle = "#0f233c";
-    ctx.fillRect(0, seawallY, RADAR_CANVAS_SIZE, Math.max(1, rampY - seawallY));
+      const seawallY = toY(SEAWALL_Z);
+      const rampY = toY(HARBOR_RAMP_START_Z);
+      ctx.fillStyle = "#0f233c";
+      ctx.fillRect(0, seawallY, RADAR_CANVAS_SIZE, Math.max(1, rampY - seawallY));
 
-    ctx.fillStyle = "#111827";
-    ctx.fillRect(0, 0, RADAR_CANVAS_SIZE, seawallY);
+      ctx.fillStyle = "#111827";
+      ctx.fillRect(0, 0, RADAR_CANVAS_SIZE, seawallY);
+    } else {
+      ctx.fillStyle = "#16241b";
+      ctx.fillRect(0, 0, RADAR_CANVAS_SIZE, RADAR_CANVAS_SIZE);
+    }
 
     ctx.fillStyle = "#283548";
-    const cellPx = layout.cellSize * RADAR_PX_PER_M;
+    const cellPx = layout.cellSize * this.radarPxPerM;
     for (let r = 0; r < layout.rows; r++) {
       for (let c = 0; c < layout.cols; c++) {
         if (layout.grid[r][c] !== 1) continue;
@@ -921,8 +947,11 @@ export class GameArenaScreen implements IGameScreen {
       }
     }
 
-    ctx.fillStyle = "#64748b";
-    ctx.fillRect(0, seawallY - 1, RADAR_CANVAS_SIZE, 2);
+    if (layout.hasHarbor) {
+      const seawallY = toY(SEAWALL_Z);
+      ctx.fillStyle = "#64748b";
+      ctx.fillRect(0, seawallY - 1, RADAR_CANVAS_SIZE, 2);
+    }
 
     ctx.fillStyle = "#475569";
     ctx.strokeStyle = "#94a3b8";
@@ -931,8 +960,8 @@ export class GameArenaScreen implements IGameScreen {
       if (b.destroyed) continue;
       const rx = toX(b.cx + b.halfW);
       const ry = toY(b.cz - b.halfD);
-      const rw = b.width * RADAR_PX_PER_M;
-      const rh = b.depth * RADAR_PX_PER_M;
+      const rw = b.width * this.radarPxPerM;
+      const rh = b.depth * this.radarPxPerM;
       ctx.fillRect(rx, ry, rw, rh);
       ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
     }
@@ -947,8 +976,8 @@ export class GameArenaScreen implements IGameScreen {
     const mapEl = this.radarMapCanvas;
     if (mapEl) {
       const half = RADAR_CANVAS_SIZE * 0.5;
-      const pxc = half - player.position.x * RADAR_PX_PER_M;
-      const pyc = half + (player.position.z - RADAR_WORLD_CENTER_Z) * RADAR_PX_PER_M;
+      const pxc = half - player.position.x * this.radarPxPerM;
+      const pyc = half + (player.position.z - this.radarWorldCenterZ) * this.radarPxPerM;
       const theta = Math.atan2(camForward.x, -camForward.z);
       mapEl.style.transform = `rotate(${theta.toFixed(4)}rad) translate3d(${(-pxc).toFixed(1)}px, ${(-pyc).toFixed(1)}px, 0)`;
     }
@@ -962,8 +991,8 @@ export class GameArenaScreen implements IGameScreen {
 
     const dx = botChar.position.x - player.position.x;
     const dz = botChar.position.z - player.position.z;
-    let sx = (dx * camRight.x + dz * camRight.z) * RADAR_PX_PER_M;
-    let sy = -(dx * camForward.x + dz * camForward.z) * RADAR_PX_PER_M;
+    let sx = (dx * camRight.x + dz * camRight.z) * this.radarPxPerM;
+    let sy = -(dx * camForward.x + dz * camForward.z) * this.radarPxPerM;
     const dist = Math.hypot(sx, sy);
     if (dist > this.radarRadiusPx) {
       const clampScale = this.radarRadiusPx / dist;
@@ -1062,6 +1091,9 @@ export class GameArenaScreen implements IGameScreen {
     if (this.combat?.matchResult !== "playing" && paused) return;
     this.isPaused = paused;
     if (!paused) this.showPauseControls(false);
+    if (this.pauseBackdrop) {
+      this.pauseBackdrop.hidden = !paused;
+    }
     if (this.pauseModal) {
       this.pauseModal.style.display = paused ? "block" : "none";
     }
@@ -1219,6 +1251,7 @@ export class GameArenaScreen implements IGameScreen {
     if (snap.matchResult !== this.lastMatchResult) {
       this.lastMatchResult = snap.matchResult;
       if (snap.matchResult === "playing") {
+        if (this.matchBackdrop) this.matchBackdrop.hidden = true;
         if (this.matchModal) this.matchModal.style.display = "none";
       } else {
         const won = snap.matchResult === "victory";
@@ -1231,6 +1264,7 @@ export class GameArenaScreen implements IGameScreen {
             ? "Enemy Jaeger neutralized in Hong Kong Harbor."
             : "Your Jaeger has fallen. Ready to redeploy?";
         }
+        if (this.matchBackdrop) this.matchBackdrop.hidden = false;
         if (this.matchModal) {
           this.matchModal.style.display = "block";
         }
@@ -1269,7 +1303,7 @@ export class GameArenaScreen implements IGameScreen {
     try {
       this.stopOperatorBriefing();
       this.world?.dispose();
-      this.world = await HarborWorld.createAsync(this.scene);
+      this.world = await HarborWorld.createAsync(this.scene, this.cityMap);
       this.renderRadarMap();
 
       const player = this.characterManager.player;

@@ -18,33 +18,37 @@
   <div id="enemy-hp-name">Obsidian Fury</div>
   <div id="enemy-hp-track"><div id="enemy-hp-fill"></div></div>
 </div>
-<div id="match-result-modal">
-  <div class="match-result-inner">
-    <h2 id="match-result-title">VICTORY</h2>
-    <p id="match-result-sub">Enemy Jaeger neutralized.</p>
-    <div class="match-result-actions">
-      <button id="btn-next-fight" class="active" type="button">Next fight</button>
-      <button id="btn-exit-arena" type="button">Exit</button>
+<div id="match-result-backdrop" hidden>
+  <div id="match-result-modal">
+    <div class="match-result-inner">
+      <h2 id="match-result-title">VICTORY</h2>
+      <p id="match-result-sub">Enemy Jaeger neutralized.</p>
+      <div class="match-result-actions">
+        <button id="btn-next-fight" class="active" type="button">Next fight</button>
+        <button id="btn-exit-arena" type="button">Exit</button>
+      </div>
     </div>
   </div>
 </div>
-<div id="pause-modal">
-  <div class="match-result-inner">
-    <div id="pause-main-view">
-      <h2 id="pause-title">PAUSED</h2>
-      <div class="pause-actions">
-        <button id="btn-pause-continue" class="active" type="button">Continue</button>
-        <button id="btn-pause-controls" type="button">Controls</button>
-        <button id="btn-pause-hangar" type="button">Back to Hangar</button>
+<div id="pause-backdrop" hidden>
+  <div id="pause-modal">
+    <div class="match-result-inner">
+      <div id="pause-main-view">
+        <h2 id="pause-title">PAUSED</h2>
+        <div class="pause-actions">
+          <button id="btn-pause-continue" class="active" type="button">Continue</button>
+          <button id="btn-pause-controls" type="button">Controls</button>
+          <button id="btn-pause-hangar" type="button">Back to Hangar</button>
+        </div>
       </div>
-    </div>
-    <div id="pause-controls-view" hidden>
-      <h2 id="pause-controls-title">CONTROLS</h2>
-      <p id="pause-controls-sub">Gipsy Danger</p>
-      <div id="pause-controls-list"></div>
-      <div class="pause-actions">
-        <button id="btn-toggle-keys" type="button">Show Controls: ON</button>
-        <button id="btn-pause-controls-back" class="active" type="button">Back</button>
+      <div id="pause-controls-view" hidden>
+        <h2 id="pause-controls-title">CONTROLS</h2>
+        <p id="pause-controls-sub">Gipsy Danger</p>
+        <div id="pause-controls-list"></div>
+        <div class="pause-actions">
+          <button id="btn-toggle-keys" type="button">Show Controls: ON</button>
+          <button id="btn-pause-controls-back" class="active" type="button">Back</button>
+        </div>
       </div>
     </div>
   </div>

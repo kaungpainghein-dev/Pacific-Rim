@@ -43,14 +43,20 @@ export class AerialDropSequence {
   private landStartBeta = Math.PI * 0.62;
   private landStartRadius = 88;
   private readonly onImpact: () => void;
+  private readonly landingY: number;
 
-  private constructor(scene: Scene, onImpact: () => void) {
+  private constructor(scene: Scene, onImpact: () => void, landingY: number) {
     this.scene = scene;
     this.onImpact = onImpact;
+    this.landingY = landingY;
   }
 
-  public static async createAsync(scene: Scene, onImpact: () => void): Promise<AerialDropSequence> {
-    const seq = new AerialDropSequence(scene, onImpact);
+  public static async createAsync(
+    scene: Scene,
+    onImpact: () => void,
+    landingY: number = SEABED_Y
+  ): Promise<AerialDropSequence> {
+    const seq = new AerialDropSequence(scene, onImpact, landingY);
     await seq.loadHelicopters();
     return seq;
   }
@@ -249,23 +255,24 @@ export class AerialDropSequence {
       });
 
       this.airVel += 125.0 * deltaTime;
-      player.position.y = Math.max(SEABED_Y, player.position.y - this.airVel * deltaTime);
+      player.position.y = Math.max(this.landingY, player.position.y - this.airVel * deltaTime);
       player.setMode?.("fall");
       player.animator.setFallState?.("air", 0, this.airVel);
 
-      // Fixed low-left camera above water: point at head/neck so upper body is framed immediately on release
-      const headNeckY = Math.max(54, player.position.y + 68);
+      // Fixed low-left camera above ground/water: point at head/neck so upper body is framed immediately on release
+      const headNeckY = Math.max(this.landingY + 59, player.position.y + 68);
+      const lowCam = new Vector3(LOW_CAM_POS.x, Math.max(LOW_CAM_POS.y, this.landingY + 28), LOW_CAM_POS.z);
       if (!this.snappedLowAngle) {
         this.snappedLowAngle = true;
         camera.setTarget(new Vector3(0, headNeckY, DROP_Z));
-        camera.setPosition(LOW_CAM_POS.clone());
+        camera.setPosition(lowCam);
       } else {
-        camera.setPosition(LOW_CAM_POS);
+        camera.setPosition(lowCam);
         camera.setTarget(new Vector3(0, headNeckY, DROP_Z));
       }
 
-      if (player.position.y <= SEABED_Y) {
-        player.position.y = SEABED_Y;
+      if (player.position.y <= this.landingY) {
+        player.position.y = this.landingY;
         this.stage = "land";
         this.landElapsed = 0;
         this.landStartAlpha = camera.alpha;
@@ -309,7 +316,10 @@ export class AerialDropSequence {
       this.stage = "done";
       camera.alpha = Math.PI / 2;
       player.setMode?.("idle");
-      for (const spot of this.chopperLights) spot.intensity = 0;
+      for (const spot of this.chopperLights) {
+        spot.intensity = 0;
+        spot.setEnabled(false);
+      }
       for (const root of this.rootNodes) root.setEnabled(false);
       return false;
     }
@@ -322,7 +332,10 @@ export class AerialDropSequence {
     player.rotation.y = 0;
     player.setMode?.("idle");
     for (const c of this.cables) c.setEnabled(false);
-    for (const spot of this.chopperLights) spot.intensity = 0;
+    for (const spot of this.chopperLights) {
+      spot.intensity = 0;
+      spot.setEnabled(false);
+    }
     for (const root of this.rootNodes) root.setEnabled(false);
   }
 
