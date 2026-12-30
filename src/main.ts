@@ -5,7 +5,7 @@ import type { IGameLaunchOptions, IGameScreen, ScreenId } from "./screens/types"
 import { DevSandboxScreen } from "./screens/devScreen/devScreen";
 import { GameArenaScreen } from "./screens/gameScreen/gameScreen";
 import { HangarScreen } from "./screens/hangarScreen/hangarScreen";
-import { mountSharedUi } from "./ui/sharedUi";
+import { hideLoadingScreen, mountSharedUi, setLoadingProgress, showLoadingScreen } from "./ui/sharedUi";
 
 class PacificRimApp {
   private canvas: HTMLCanvasElement;
@@ -57,6 +57,10 @@ class PacificRimApp {
     if (this.currentScreen?.id === screenId && !options) return;
 
     this.isSwitching = true;
+    const isInitialLoad = this.currentScreen === null;
+    if (isInitialLoad || screenId === "game") {
+      showLoadingScreen(screenId === "game" ? "Deploying to Hong Kong Harbor..." : "Initializing Hangar...");
+    }
 
     try {
       // 1. Dispose previous active screen and free WebGL resources
@@ -89,8 +93,10 @@ class PacificRimApp {
       await nextScreen.init();
       this.currentScreen = nextScreen;
       this.updateUI(screenId);
+      setLoadingProgress(100, "Ready");
     } finally {
       this.isSwitching = false;
+      hideLoadingScreen();
       // Fade back in once the newly initialized screen is active
       const fadeEl = document.getElementById("screen-fade");
       if (fadeEl && fadeEl.style.opacity !== "0") {
@@ -217,4 +223,10 @@ if (document.readyState === "loading") {
   });
 } else {
   new PacificRimApp();
+}
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  });
 }

@@ -12,7 +12,7 @@ import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imagePro
 import type { Material } from "@babylonjs/core/Materials/material";
 
 import { CharacterManager, type CharacterId } from "../../characters/characterManager";
-import { mountScreenSlots, unmountScreenSlots } from "../../ui/sharedUi";
+import { mountScreenSlots, setLoadingProgress, unmountScreenSlots } from "../../ui/sharedUi";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "../types";
 import { HangarBay } from "./hangarBay";
 import "./hangarScreen.css";
@@ -83,6 +83,7 @@ export class HangarScreen implements IGameScreen {
 
   public async init(): Promise<void> {
     mountScreenSlots("", hangarHudHtml);
+    setLoadingProgress(8, "Preparing Shatterdome bay...");
     this.initCamera();
     this.initLighting();
     this.bay = new HangarBay(this.scene);
@@ -90,7 +91,13 @@ export class HangarScreen implements IGameScreen {
 
     const charParam = new URLSearchParams(window.location.search).get("char");
     const initial: CharacterId = charParam === "obsidian" ? "obsidian" : "gipsy";
-    await this.loadJaeger(initial);
+    setLoadingProgress(15, `Loading ${initial === "obsidian" ? "Obsidian Fury" : "Gipsy Danger"}...`);
+    await this.loadJaeger(initial, (pct) => {
+      setLoadingProgress(15 + pct * 0.70, `Downloading Jaeger ${pct}%`);
+    });
+    setLoadingProgress(90, "Compiling shaders...");
+    await this.scene.whenReadyAsync();
+    setLoadingProgress(100, "Hangar Ready");
   }
 
   public update(deltaTime: number): void {
@@ -286,7 +293,7 @@ export class HangarScreen implements IGameScreen {
     await this.loadJaeger(HANGAR_JAEGERS[nextIdx]);
   }
 
-  private async loadJaeger(charId: CharacterId): Promise<void> {
+  private async loadJaeger(charId: CharacterId, onProgress?: (pct: number) => void): Promise<void> {
     if (this.characterManager.isLoading) return;
     const nameEl = document.getElementById("hangar-jaeger-name");
 
@@ -308,7 +315,7 @@ export class HangarScreen implements IGameScreen {
     try {
       this.baseEmissives.clear();
       this.fanNode = null;
-      const player = await this.characterManager.loadCharacter(charId);
+      const player = await this.characterManager.loadCharacter(charId, {}, onProgress);
       this.activeCharId = charId;
       player.position.set(0, 0, 0);
       player.rotation.y = 0;

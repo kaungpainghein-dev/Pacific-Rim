@@ -25,6 +25,43 @@ export function mountSharedUi(): void {
       viewport.insertAdjacentHTML("beforeend", '<div id="screen-fade"></div>');
     }
   }
+  if (!document.getElementById("app-loading-screen")) {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<div id="app-loading-screen" class="is-visible" aria-live="polite">
+        <div class="loading-scrim"></div>
+        <div class="loading-content">
+          <h1 class="loading-title">PACIFIC RIM: NEON BREACH</h1>
+          <div class="loading-status-row">
+            <span id="loading-label">Initializing engine...</span>
+            <span id="loading-pct">0%</span>
+          </div>
+          <div class="loading-track"><div id="loading-fill"></div></div>
+        </div>
+      </div>`
+    );
+  }
+}
+
+export function showLoadingScreen(label: string = "Loading..."): void {
+  const el = document.getElementById("app-loading-screen");
+  if (!el) return;
+  el.classList.add("is-visible");
+  setLoadingProgress(0, label);
+}
+
+export function setLoadingProgress(pct: number, label?: string): void {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const fill = document.getElementById("loading-fill");
+  const pctEl = document.getElementById("loading-pct");
+  const labelEl = document.getElementById("loading-label");
+  if (fill) fill.style.transform = `scaleX(${(clamped / 100).toFixed(4)})`;
+  if (pctEl) pctEl.textContent = `${clamped}%`;
+  if (label !== undefined && labelEl) labelEl.textContent = label;
+}
+
+export function hideLoadingScreen(): void {
+  document.getElementById("app-loading-screen")?.classList.remove("is-visible");
 }
 
 export function mountScreenSlots(sidebarHtml: string, hudHtml: string = ""): void {
