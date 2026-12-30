@@ -12,6 +12,7 @@ import {
   SidebarLeftIcon,
 } from "@hugeicons/core-free-icons";
 import { getGraphicsPreset, hideLoadingScreen, mountSharedUi, renderHugeIcon, setLoadingProgress, showLoadingScreen } from "./ui/sharedUi";
+import { getCityMapConfig } from "./world/maps/cityMaps";
 
 class PacificRimApp {
   private canvas: HTMLCanvasElement;
@@ -65,7 +66,8 @@ class PacificRimApp {
     this.isSwitching = true;
     const isInitialLoad = this.currentScreen === null;
     if (isInitialLoad || screenId === "game") {
-      showLoadingScreen(screenId === "game" ? "Deploying to Hong Kong Harbor..." : "Initializing Hangar...");
+      const targetName = getCityMapConfig(options?.sectorId).name;
+      showLoadingScreen(screenId === "game" ? `Deploying to ${targetName}...` : "Initializing Hangar...");
     }
 
     try {
@@ -90,7 +92,8 @@ class PacificRimApp {
           this.canvas,
           () => void this.switchScreen("hangar"),
           options?.charId,
-          options?.deployIntro
+          options?.deployIntro,
+          options?.sectorId
         );
       } else {
         nextScreen = new DevSandboxScreen(this.engine, this.canvas);

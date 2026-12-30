@@ -22,6 +22,7 @@ import {
   resolveBuildingCollision,
   type ICityLayout,
 } from "./cityLayout";
+import type { ICityAtmosphere, ICityTerrain } from "./maps/cityMaps";
 
 export interface IGroundElevation {
   y: number;
@@ -39,10 +40,15 @@ export function getGroundElevation(x: number, z: number, _currentY: number = 0):
   let rz = z;
 
   const layout = getActiveCityLayout();
-  if (layout && z <= SEAWALL_Z + JAEGER_COLLISION_RADIUS) {
+  if (layout && (!layout.hasHarbor || z <= SEAWALL_Z + JAEGER_COLLISION_RADIUS)) {
     const resolved = resolveBuildingCollision(layout, x, z, JAEGER_COLLISION_RADIUS);
     rx = resolved.x;
     rz = resolved.z;
+  }
+
+  // Landlocked cities (e.g. Tokyo) stay completely flat at city deck elevation
+  if (layout && !layout.hasHarbor) {
+    return { y: SEAWALL_DECK_Y, stairFactor: 0.0, isBlocked: false, resolvedX: rx, resolvedZ: rz };
   }
 
   // 1. Elevated City Deck (Z <= -45m)
@@ -69,15 +75,41 @@ export class CityGridManager {
   private waterMaterial: StandardMaterial | null = null;
   private waterNormalTex: DynamicTexture | null = null;
   private time: number = 0;
+  private readonly isDaylight: boolean;
+  private readonly streetLampsEnabled: boolean;
+  private readonly hasRain: boolean;
+  private readonly hasGrass: boolean;
 
-  constructor(scene: Scene, layout: ICityLayout) {
-    this.createSeabed(scene);
-    this.createWaterSurface(scene);
-    this.createHarborSlope(scene);
-    this.createCityDeck(scene);
+  constructor(
+    scene: Scene,
+    layout: ICityLayout,
+    atmosphere?: ICityAtmosphere,
+    terrain?: ICityTerrain
+  ) {
+    this.isDaylight = Boolean(atmosphere?.isDaylight);
+    this.streetLampsEnabled = atmosphere?.streetLamps ?? !this.isDaylight;
+    this.hasRain = atmosphere?.rain ?? !this.isDaylight;
+    const hasHarbor = terrain?.hasHarbor ?? true;
+    const hasContainers = terrain?.hasContainers ?? hasHarbor;
+    this.hasGrass = Boolean(terrain?.hasGrass);
+    const hasMountains = Boolean(terrain?.hasMountains);
+
+    if (hasHarbor) {
+      this.createSeabed(scene);
+      this.createWaterSurface(scene);
+      this.createHarborSlope(scene);
+    }
+    this.createCityDeck(scene, layout, hasHarbor);
     this.createRoadsAndSidewalks(scene, layout);
-    this.createDockContainers(scene);
-    this.createWarningBeacons(scene);
+    if (hasContainers) {
+      this.createDockContainers(scene);
+    }
+    if (hasHarbor) {
+      this.createWarningBeacons(scene);
+    }
+    if (hasMountains) {
+      this.createBackgroundMountains(scene, layout);
+    }
     for (const m of this.meshes) {
       m.isPickable = false;
       m.freezeWorldMatrix();
@@ -95,7 +127,9 @@ export class CityGridManager {
     seabed.position.set(0, SEABED_Y, 280);
 
     const seabedMat = new StandardMaterial("seabedMat", scene);
-    seabedMat.diffuseColor = new Color3(0.015, 0.024, 0.038);
+    seabedMat.diffuseColor = this.isDaylight
+      ? new Color3(0.08, 0.14, 0.20)
+      : new Color3(0.015, 0.024, 0.038);
     seabedMat.specularColor = new Color3(0.01, 0.015, 0.02);
     seabedMat.roughness = 0.95;
     seabed.material = seabedMat;
@@ -113,8 +147,12 @@ export class CityGridManager {
     this.waterNormalTex = waveNormal;
 
     const waterMat = new StandardMaterial("harborWaterMat", scene);
-    waterMat.diffuseColor = new Color3(0.008, 0.022, 0.042);
-    waterMat.specularColor = new Color3(0.24, 0.36, 0.50);
+    waterMat.diffuseColor = this.isDaylight
+      ? new Color3(0.06, 0.20, 0.34)
+      : new Color3(0.008, 0.022, 0.042);
+    waterMat.specularColor = this.isDaylight
+      ? new Color3(0.55, 0.65, 0.78)
+      : new Color3(0.24, 0.36, 0.50);
     waterMat.specularPower = 96;
     waterMat.bumpTexture = waveNormal;
     waterMat.bumpTexture.level = 0.35;
@@ -171,54 +209,106 @@ export class CityGridManager {
     this.track(crestLip, lipMat);
   }
 
-  private createCityDeck(scene: Scene): void {
-    const deck = MeshBuilder.CreateGround("cityRoadDeck", { width: 1200, height: 600, subdivisions: 2 }, scene);
-    deck.position.set(0, SEAWALL_DECK_Y, -345);
+  private createCityDeck(scene: Scene, layout: ICityLayout, hasHarbor: boolean): void {
+    const citySpanX = layout.cols * layout.cellSize;
+    const citySpanZ = layout.rows * layout.cellSize;
+    const deckW = hasHarbor ? Math.max(1200, citySpanX + 480) : citySpanX + 64;
+    const deckD = hasHarbor ? Math.max(600, citySpanZ + 120) : citySpanZ + 180;
+    const centerZ = hasHarbor ? SEAWALL_Z - deckD * 0.5 : SEAWALL_Z - citySpanZ * 0.5 + 45;
+
+    // Wide green grass countryside plane outside the dense road grid for landlocked cities
+    if (!hasHarbor && this.hasGrass) {
+      const grassTex = this.createGrassTexture(scene, 24, 24);
+      const outerGround = MeshBuilder.CreateGround("tokyoOuterGrass", { width: 3800, height: 3800, subdivisions: 1 }, scene);
+      outerGround.position.set(0, SEAWALL_DECK_Y - 0.16, centerZ);
+      const outerMat = new StandardMaterial("tokyoOuterGrassMat", scene);
+      outerMat.diffuseTexture = grassTex;
+      outerMat.diffuseColor = new Color3(0.84, 0.92, 0.78);
+      outerMat.specularColor = new Color3(0.03, 0.04, 0.03);
+      outerMat.specularPower = 8;
+      outerGround.material = outerMat;
+      this.track(outerGround, outerMat);
+    }
+
+    const deck = MeshBuilder.CreateGround("cityRoadDeck", { width: deckW, height: deckD, subdivisions: 2 }, scene);
+    deck.position.set(0, SEAWALL_DECK_Y, centerZ);
 
     const isLow = getGraphicsPreset() === "low";
-    const { albedoTex, bumpTex } = this.createWetAsphaltTextures(scene);
-    const puddleSpec = this.createWetPuddleSpecularTexture(scene, isLow);
+    const { albedoTex, bumpTex } = this.createWetAsphaltTextures(scene, this.isDaylight);
     const deckMat = new StandardMaterial("cityDeckMat", scene);
     deckMat.diffuseTexture = albedoTex;
     deckMat.bumpTexture = bumpTex;
-    deckMat.bumpTexture.level = 0.26;
-    deckMat.specularTexture = puddleSpec;
-    deckMat.diffuseColor = new Color3(0.95, 0.98, 1.0);
-    deckMat.specularColor = isLow ? new Color3(0.24, 0.28, 0.36) : new Color3(0.42, 0.48, 0.58);
-    deckMat.specularPower = 72;
+    deckMat.bumpTexture.level = this.hasRain ? 0.26 : 0.14;
+    if (this.hasRain) {
+      const puddleSpec = this.createWetPuddleSpecularTexture(scene, isLow);
+      deckMat.specularTexture = puddleSpec;
+      deckMat.diffuseColor = new Color3(0.95, 0.98, 1.0);
+      deckMat.specularColor = isLow ? new Color3(0.24, 0.28, 0.36) : new Color3(0.42, 0.48, 0.58);
+      deckMat.specularPower = 72;
+    } else {
+      // Dry daylight asphalt: matte light-medium grey, no rain puddles or glossy reflections
+      deckMat.diffuseColor = new Color3(0.88, 0.89, 0.90);
+      deckMat.specularColor = new Color3(0.06, 0.06, 0.06);
+      deckMat.specularPower = 16;
+    }
     deck.material = deckMat;
     this.track(deck, deckMat);
   }
 
   private createRoadsAndSidewalks(scene: Scene, layout: ICityLayout): void {
-    // 1. Textured Concrete Sidewalk Pads around 1x1, 2x1, 1x2, and 2x2 building blocks
+    // 1. Textured Concrete Sidewalk Pads (and optional green park grass pads on empty blocks)
     const { albedoTex: swAlbedo, bumpTex: swBump } = this.createConcreteSlabTextures(scene, 5, 5);
     const padBase = MeshBuilder.CreateBox("sidewalkPadBase", { width: 1, height: 0.24, depth: 1 }, scene);
     const padMat = new StandardMaterial("sidewalkPadMat", scene);
     padMat.diffuseTexture = swAlbedo;
     padMat.bumpTexture = swBump;
     padMat.bumpTexture.level = 0.45;
-    padMat.diffuseColor = new Color3(0.86, 0.85, 0.84);
+    padMat.diffuseColor = this.isDaylight
+      ? new Color3(1.0, 0.99, 0.97)
+      : new Color3(0.86, 0.85, 0.84);
     padMat.specularColor = new Color3(0.08, 0.08, 0.08);
     padBase.material = padMat;
     this.track(padBase, padMat);
 
+    let grassBase: Mesh | null = null;
+    if (this.hasGrass) {
+      const grassTex = this.createGrassTexture(scene);
+      grassBase = MeshBuilder.CreateBox("parkGrassPadBase", { width: 1, height: 0.26, depth: 1 }, scene);
+      const grassMat = new StandardMaterial("parkGrassPadMat", scene);
+      grassMat.diffuseTexture = grassTex;
+      grassMat.diffuseColor = new Color3(0.88, 0.96, 0.84);
+      grassMat.specularColor = new Color3(0.03, 0.04, 0.03);
+      grassMat.specularPower = 12;
+      grassBase.material = grassMat;
+      this.track(grassBase, grassMat);
+    }
+
     const padMatrices: number[] = [];
+    const grassMatrices: number[] = [];
     const tempMat = new Matrix();
     const qIdentity = Quaternion.Identity();
     const tmpScale = new Vector3();
     const tmpPos = new Vector3();
 
     for (const rect of layout.sidewalkRects) {
+      const isGrassPad = this.hasGrass && Boolean(rect.isGrass);
       tmpScale.set(rect.width, 1, rect.depth);
-      tmpPos.set(rect.cx, SEAWALL_DECK_Y + 0.12, rect.cz);
+      tmpPos.set(rect.cx, SEAWALL_DECK_Y + (isGrassPad ? 0.13 : 0.12), rect.cz);
       Matrix.ComposeToRef(tmpScale, qIdentity, tmpPos, tempMat);
-      for (let f = 0; f < 16; f++) padMatrices.push(tempMat.m[f]);
+      const target = isGrassPad ? grassMatrices : padMatrices;
+      for (let f = 0; f < 16; f++) target.push(tempMat.m[f]);
     }
     if (padMatrices.length > 0) {
       padBase.thinInstanceSetBuffer("matrix", new Float32Array(padMatrices), 16);
     } else {
       padBase.setEnabled(false);
+    }
+    if (grassBase) {
+      if (grassMatrices.length > 0) {
+        grassBase.thinInstanceSetBuffer("matrix", new Float32Array(grassMatrices), 16);
+      } else {
+        grassBase.setEnabled(false);
+      }
     }
 
     // 2. Flat Road Markings (zero-height decals with zOffset so lines sit flush on asphalt)
@@ -255,16 +345,20 @@ export class CityGridManager {
     const headBase = MeshBuilder.CreateBox("streetLampHead", { width: 2.2, height: 0.55, depth: 1.1 }, scene);
     const headMat = new StandardMaterial("streetLampHeadMat", scene);
     headMat.disableLighting = true;
-    headMat.diffuseColor = new Color3(1.0, 0.90, 0.68);
-    headMat.emissiveColor = new Color3(1.0, 0.80, 0.46);
+    headMat.diffuseColor = this.streetLampsEnabled
+      ? new Color3(1.0, 0.90, 0.68)
+      : new Color3(0.62, 0.66, 0.70);
+    headMat.emissiveColor = this.streetLampsEnabled
+      ? new Color3(1.0, 0.80, 0.46)
+      : new Color3(0.0, 0.0, 0.0);
     headBase.material = headMat;
     this.track(headBase, headMat);
 
     const isLow = getGraphicsPreset() === "low";
 
-    // Soft additive amber pools projected onto the wet asphalt under each streetlamp (High preset only)
+    // Soft additive amber pools projected onto the wet asphalt under each streetlamp (High preset, night only)
     let poolBase: Mesh | null = null;
-    if (!isLow) {
+    if (!isLow && this.streetLampsEnabled) {
       const poolTex = this.createLampPoolTexture(scene);
       poolBase = MeshBuilder.CreateGround("streetLampPool", { width: 28, height: 28, subdivisions: 1 }, scene);
       const poolMat = new StandardMaterial("streetLampPoolMat", scene);
@@ -607,7 +701,7 @@ export class CityGridManager {
     return tex;
   }
 
-  private createWetAsphaltTextures(scene: Scene): {
+  private createWetAsphaltTextures(scene: Scene, isDaylight: boolean): {
     albedoTex: DynamicTexture;
     bumpTex: DynamicTexture;
   } {
@@ -624,17 +718,20 @@ export class CityGridManager {
       return seed / 233280;
     };
 
-    // Pure granular rough asphalt stone aggregate (zero periodic lines/ridges)
+    // Pure granular rough asphalt stone aggregate (lighter grey for dry daylight, dark charcoal for wet night)
+    const meanVal = isDaylight ? 96 : 30;
+    const minVal = isDaylight ? 72 : 14;
+    const maxVal = isDaylight ? 124 : 56;
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const fine = (rnd() - 0.5) * 26;
         const grit = rnd() > 0.88 ? 10 : rnd() < 0.10 ? -8 : 0;
-        const base = Math.max(14, Math.min(56, Math.round(30 + fine + grit)));
+        const base = Math.max(minVal, Math.min(maxVal, Math.round(meanVal + fine + grit)));
 
         const idx = (y * size + x) * 4;
         aImg.data[idx] = base;
-        aImg.data[idx + 1] = base + 2;
-        aImg.data[idx + 2] = base + 5;
+        aImg.data[idx + 1] = isDaylight ? base + 1 : base + 2;
+        aImg.data[idx + 2] = isDaylight ? base + 2 : base + 5;
         aImg.data[idx + 3] = 255;
 
         bImg.data[idx] = Math.round(128 + (rnd() - 0.5) * 44);
@@ -734,6 +831,89 @@ export class CityGridManager {
     tex.update();
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    this.textures.push(tex);
+    return tex;
+  }
+
+  private createGrassTexture(
+    scene: Scene,
+    uScale: number = 4,
+    vScale: number = 4
+  ): Texture {
+    const tex = new Texture("/assets/grass_ground.jpg", scene, false, false);
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = uScale;
+    tex.vScale = vScale;
+    this.textures.push(tex);
+    return tex;
+  }
+
+  private createBackgroundMountains(scene: Scene, layout: ICityLayout): void {
+    const rockTex = this.createMountainRockTexture(scene);
+    const rockMat = new StandardMaterial("tokyoMountainRockMat", scene);
+    rockMat.diffuseTexture = rockTex;
+    rockMat.diffuseColor = new Color3(0.76, 0.74, 0.70);
+    rockMat.specularColor = new Color3(0.05, 0.05, 0.05);
+    rockMat.roughness = 0.96;
+    this.materials.push(rockMat);
+
+    // Distant rounded rocky ridges sitting low on the horizon so blue sky stays visible behind the skyline
+    const backZ = layout.originZ - layout.rows * layout.cellSize - 560;
+    const ridges: ReadonlyArray<{ x: number; z: number; rx: number; ry: number; rz: number; rotY: number }> = [
+      { x: -1350, z: backZ + 60, rx: 460, ry: 150, rz: 320, rotY: 0.2 },
+      { x: -860, z: backZ - 40, rx: 500, ry: 185, rz: 360, rotY: -0.15 },
+      { x: -390, z: backZ + 20, rx: 430, ry: 155, rz: 310, rotY: 0.1 },
+      { x: 60, z: backZ - 80, rx: 520, ry: 205, rz: 380, rotY: -0.12 },
+      { x: 520, z: backZ - 10, rx: 460, ry: 165, rz: 330, rotY: 0.18 },
+      { x: 960, z: backZ - 50, rx: 500, ry: 190, rz: 360, rotY: -0.2 },
+      { x: 1380, z: backZ + 70, rx: 440, ry: 145, rz: 310, rotY: 0.12 },
+    ];
+
+    ridges.forEach((r, idx) => {
+      const m = MeshBuilder.CreateSphere(
+        `tokyoMountainRidge_${idx}`,
+        { diameter: 2.0, segments: 14 },
+        scene
+      );
+      m.scaling.set(r.rx, r.ry, r.rz);
+      m.rotation.y = r.rotY;
+      m.position.set(r.x, SEAWALL_DECK_Y + r.ry * 0.05 - 24, r.z);
+      m.material = rockMat;
+      this.meshes.push(m);
+    });
+  }
+
+  private createMountainRockTexture(scene: Scene): DynamicTexture {
+    const size = 256;
+    const tex = new DynamicTexture("mountainRockTex", size, scene, true);
+    const ctx = tex.getContext();
+    const img = ctx.getImageData(0, 0, size, size);
+    let seed = 8217;
+    const rnd = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+    for (let y = 0; y < size; y++) {
+      const band = Math.sin((y / size) * Math.PI * 10) * 10;
+      for (let x = 0; x < size; x++) {
+        const grain = (rnd() - 0.5) * 28;
+        const slopeTint = Math.sin((x / size) * Math.PI * 6 + y * 0.04) * 8;
+        const v = Math.max(58, Math.min(138, Math.round(92 + band + slopeTint + grain)));
+        const idx = (y * size + x) * 4;
+        // Natural weathered rock grey-brown with subtle cool mineral tint
+        img.data[idx] = Math.min(150, v + 4);
+        img.data[idx + 1] = v;
+        img.data[idx + 2] = Math.max(52, v - 5);
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    tex.update();
+    tex.wrapU = Texture.WRAP_ADDRESSMODE;
+    tex.wrapV = Texture.WRAP_ADDRESSMODE;
+    tex.uScale = 3;
+    tex.vScale = 2;
     this.textures.push(tex);
     return tex;
   }

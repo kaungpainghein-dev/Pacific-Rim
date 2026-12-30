@@ -37,6 +37,7 @@ import { HangarBay } from "./hangarBay";
 import "./hangarScreen.css";
 import hangarHudHtml from "./hangarScreen.html?raw";
 import sectorsJson from "./sectors.json";
+import { hasCityMap } from "../../world/maps/cityMaps";
 
 const HANGAR_JAEGERS: readonly CharacterId[] = ["gipsy", "obsidian"];
 const IGNITION_DURATION = 5.4;
@@ -258,6 +259,7 @@ export class HangarScreen implements IGameScreen {
     if (btnGfxLow) btnGfxLow.onclick = () => this.applyGraphicsPreset("low");
     if (btnMapClose) btnMapClose.onclick = () => this.closeTacticalMap();
     if (btnMapDeploy) btnMapDeploy.onclick = () => {
+      if (!hasCityMap(this.selectedSectorId)) return;
       this.closeTacticalMap();
       this.startIgnition();
     };
@@ -348,9 +350,10 @@ export class HangarScreen implements IGameScreen {
     if (!layer) return;
     layer.innerHTML = "";
     for (const sector of SECTORS) {
+      const isAvailable = hasCityMap(sector.id);
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "sector-pin";
+      btn.className = isAvailable ? "sector-pin" : "sector-pin is-safe";
       btn.dataset.sector = sector.id;
       btn.style.left = `${sector.xPct}%`;
       btn.style.top = `${sector.yPct}%`;
@@ -367,16 +370,25 @@ export class HangarScreen implements IGameScreen {
     document.querySelectorAll<HTMLButtonElement>(".sector-pin").forEach((pin) => {
       pin.classList.toggle("active", pin.dataset.sector === sector.id);
     });
+    const isAvailable = hasCityMap(sector.id);
     const setText = (id: string, val: string) => {
       const el = document.getElementById(id);
       if (el) el.textContent = val;
     };
-    setText("briefing-threat", sector.threat);
+    const badgeEl = document.getElementById("briefing-threat");
+    if (badgeEl) {
+      badgeEl.textContent = isAvailable ? sector.threat : "SAFE ZONE";
+      badgeEl.classList.toggle("is-safe", !isAvailable);
+    }
     setText("briefing-city", sector.city);
-    setText("briefing-kaiju", sector.kaiju);
+    setText("briefing-kaiju", isAvailable ? sector.kaiju : "NO ACTIVE BREACH");
     setText("briefing-zone", sector.zone);
     setText("briefing-jaeger", this.characterManager.activeDefinition.displayName.toUpperCase());
-    setText("briefing-note", sector.note);
+    setText("briefing-note", isAvailable ? sector.note : "Sector secure. Map deployment not yet available.");
+    const deployBtn = document.getElementById("btn-map-deploy") as HTMLButtonElement | null;
+    if (deployBtn) {
+      deployBtn.disabled = !isAvailable;
+    }
   }
 
   private startIgnition(): void {
