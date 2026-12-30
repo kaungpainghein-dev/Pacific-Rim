@@ -9,6 +9,7 @@
         <span id="player-hp-text">1000 / 1000</span>
       </div>
       <div class="hp-track"><div id="player-hp-fill"></div></div>
+      <div class="mana-track"><div id="player-mana-fill"></div></div>
     </div>
     <div id="player-weapon-status"></div>
   </div>
@@ -100,6 +101,20 @@
   </div>
 </div>
 <button id="btn-skip-intro" type="button">Skip Intro</button>
+<aside id="operator-comms-hud" aria-live="polite">
+  <div class="operator-comms-inner">
+    <p id="operator-comms-text"></p>
+    <div class="operator-profile-col">
+      <div class="operator-portrait-wrap">
+        <img id="operator-portrait" src="/assets/operator_portrait.png" alt="Mission Operator" />
+      </div>
+      <div class="operator-comms-header">
+        <span class="operator-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="operator-comms-title">OPERATOR</span>
+      </div>
+    </div>
+  </div>
+</aside>
 <div id="radar-hud" aria-hidden="true">
   <div id="radar-viewport">
     <canvas id="radar-map-canvas" width="512" height="512"></canvas>

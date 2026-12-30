@@ -76,13 +76,20 @@ export function rayHitsVerticalCylinder(
 /**
  * Reusable combat & Jaeger-vs-Jaeger collision subsystem driven by per-character profiles.
  */
+const MAX_MANA = 100;
+const MANA_REGEN_PER_SEC = 10;
+
 export class CombatSystem {
   public playerId: CharacterId;
   public botId: CharacterId;
   public playerHp: number;
   public playerMaxHp: number;
+  public playerMana: number = MAX_MANA;
+  public playerMaxMana: number = MAX_MANA;
   public botHp: number;
   public botMaxHp: number;
+  public botMana: number = MAX_MANA;
+  public botMaxMana: number = MAX_MANA;
   public matchResult: MatchResult = "playing";
 
   constructor(playerId: CharacterId, botId: CharacterId) {
@@ -103,15 +110,46 @@ export class CombatSystem {
     const bProf = getCombatProfile(botId);
     this.playerMaxHp = pProf.maxHp;
     this.playerHp = pProf.maxHp;
+    this.playerMana = MAX_MANA;
+    this.playerMaxMana = MAX_MANA;
     this.botMaxHp = bProf.maxHp;
     this.botHp = bProf.maxHp;
+    this.botMana = MAX_MANA;
+    this.botMaxMana = MAX_MANA;
     this.matchResult = "playing";
+  }
+
+  public update(deltaTime: number): void {
+    if (this.matchResult !== "playing") return;
+    this.playerMana = Math.min(this.playerMaxMana, this.playerMana + MANA_REGEN_PER_SEC * deltaTime);
+    this.botMana = Math.min(this.botMaxMana, this.botMana + MANA_REGEN_PER_SEC * deltaTime);
+  }
+
+  public canUseRanged(side: CombatSide): boolean {
+    const prof = getCombatProfile(side === "player" ? this.playerId : this.botId);
+    const mana = side === "player" ? this.playerMana : this.botMana;
+    return mana >= prof.rangedManaCost;
+  }
+
+  public consumeRangedMana(side: CombatSide): boolean {
+    const prof = getCombatProfile(side === "player" ? this.playerId : this.botId);
+    if (side === "player") {
+      if (this.playerMana < prof.rangedManaCost) return false;
+      this.playerMana = Math.max(0, this.playerMana - prof.rangedManaCost);
+      return true;
+    }
+    if (this.botMana < prof.rangedManaCost) return false;
+    this.botMana = Math.max(0, this.botMana - prof.rangedManaCost);
+    return true;
   }
 
   public getSnapshot(): ICombatSnapshot {
     return {
       playerHp: this.playerHp,
       playerMaxHp: this.playerMaxHp,
+      playerMana: this.playerMana,
+      playerMaxMana: this.playerMaxMana,
+      playerManaReady: this.canUseRanged("player"),
       botHp: this.botHp,
       botMaxHp: this.botMaxHp,
       matchResult: this.matchResult,

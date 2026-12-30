@@ -54,6 +54,7 @@ export interface ICharacterInputOptions {
   onGuardChange?: (guarding: boolean) => void;
   onStateChange?: () => void;
   canAct?: () => boolean;
+  canFireRanged?: () => boolean;
 }
 
 function forwardShockwavePos(character: ICharacter, distance: number = 8): Vector3 {
@@ -253,6 +254,9 @@ export class CharacterManager {
         const { keyBindings } = this.activeDefinition.controls;
         for (const binding of keyBindings) {
           if ((binding.codes.includes(code) || binding.codes.includes(key)) && (binding.allowRepeat || !ev.repeat)) {
+            const isRangedTrigger =
+              binding.codes.includes("keyr") || (binding.codes.includes("space") && Boolean(this.player.isPlasmaMode));
+            if (isRangedTrigger && !(this.inputOptions?.canFireRanged?.() ?? true)) continue;
             binding.run(this.player);
             this.inputOptions?.onStateChange?.();
             this.syncInputUi();
@@ -319,6 +323,7 @@ export class CharacterManager {
     const { controls } = this.activeDefinition;
     switch (action) {
       case "attack":
+        if (this.player.isPlasmaMode && !(this.inputOptions?.canFireRanged?.() ?? true)) return;
         controls.onAttack(this.player);
         break;
       case "armSpecial":
@@ -326,6 +331,7 @@ export class CharacterManager {
         this.inputOptions?.onStateChange?.();
         break;
       case "fireRanged":
+        if (!(this.inputOptions?.canFireRanged?.() ?? true)) return;
         controls.onFireRanged(this.player);
         break;
       case "guardStart":
