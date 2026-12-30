@@ -14,11 +14,15 @@ export interface ICharacterCombatProfile {
   readonly rangedDamage: number;
   readonly rangedBlockedDamage: number;
   readonly rangedRadius: number;
+  readonly rangedManaCost: number;
 }
 
 export interface ICombatSnapshot {
   playerHp: number;
   playerMaxHp: number;
+  playerMana: number;
+  playerMaxMana: number;
+  playerManaReady: boolean;
   botHp: number;
   botMaxHp: number;
   matchResult: MatchResult;

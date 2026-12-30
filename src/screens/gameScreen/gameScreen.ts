@@ -50,6 +50,8 @@ const DEFAULT_TPS_BETA = Math.PI / 2.25;
 const RADAR_CANVAS_SIZE = 512;
 const RADAR_WORLD_CENTER_Z = -220;
 const RADAR_PX_PER_M = 0.5;
+const OPERATOR_MISSION_TEXT =
+  "An unidentified Kaiju-level virus has infected our Jaeger. To save the city, neutralize the infected Jaeger and come home safely.";
 
 const JAEGER_CONTROL_SPECS: Record<
   CharacterId,
@@ -150,6 +152,7 @@ export class GameArenaScreen implements IGameScreen {
   private playerHpName: HTMLElement | null = null;
   private playerHpText: HTMLElement | null = null;
   private playerHpFill: HTMLElement | null = null;
+  private playerManaFill: HTMLElement | null = null;
   private playerWeaponStatus: HTMLElement | null = null;
   private enemyHpHud: HTMLElement | null = null;
   private enemyHpName: HTMLElement | null = null;
@@ -166,10 +169,15 @@ export class GameArenaScreen implements IGameScreen {
   private radarViewport: HTMLElement | null = null;
   private radarMapCanvas: HTMLCanvasElement | null = null;
   private radarEnemyDot: HTMLElement | null = null;
+  private operatorHud: HTMLElement | null = null;
+  private operatorTextEl: HTMLElement | null = null;
+  private operatorTypeTimer: number | null = null;
+  private operatorHideTimer: number | null = null;
   private radarRadiusPx: number = 58;
   private isPaused: boolean = false;
   private pauseKeyHandler: ((ev: KeyboardEvent) => void) | null = null;
   private lastPlayerHp: number = -1;
+  private lastPlayerMana: number = -1;
   private lastBotHp: number = -1;
   private lastMatchResult: MatchResult | "" = "";
   private lastWeaponLabel: string = "";
@@ -346,6 +354,7 @@ export class GameArenaScreen implements IGameScreen {
       const botChar = this.enemyBot?.bot;
 
       if (matchActive) {
+        this.combat?.update(deltaTime);
         if (!this.beamImpactLocked && player.getActiveBeamRay?.(this.tmpMuzzlePos, this.tmpMuzzleDir)) {
           const hit = this.resolveBeamAgainstWorld("player", player, botChar, this.tmpMuzzlePos, this.tmpMuzzleDir);
           if (hit.hitDist !== null) {
@@ -578,6 +587,7 @@ export class GameArenaScreen implements IGameScreen {
       const botLabel = botId === "obsidian" ? "Obsidian Fury" : "Gipsy Danger";
       this.combat = new CombatSystem(charId, botId);
       this.lastPlayerHp = -1;
+      this.lastPlayerMana = -1;
       this.lastBotHp = -1;
       this.lastMatchResult = "";
       this.lastWeaponLabel = "__dirty__";
@@ -605,6 +615,7 @@ export class GameArenaScreen implements IGameScreen {
             this.cameraTrauma = Math.min(2.2, this.cameraTrauma + 1.1 + collapsed * 0.55 + (dmg > 0 ? 0.35 : 0));
           },
           onRangedFire: (muzzlePos, aimDir) => {
+            this.combat?.consumeRangedMana("player");
             this.beamImpactLocked = false;
             let collapsed = false;
             if (muzzlePos && aimDir && this.characterManager.player) {
@@ -675,6 +686,7 @@ export class GameArenaScreen implements IGameScreen {
           }
         },
         onRangedFire: (muzzlePos, aimDir) => {
+          this.combat?.consumeRangedMana("bot");
           this.botBeamImpactLocked = false;
           const p = this.characterManager.player;
           if (muzzlePos && aimDir && this.enemyBot?.bot) {
@@ -813,6 +825,7 @@ export class GameArenaScreen implements IGameScreen {
     this.characterManager.attachInput({
       getCameraRight: () => this.getCameraRight(),
       canAct: () => !this.isPaused && !this.aerialDrop && this.combat?.matchResult === "playing",
+      canFireRanged: () => this.combat?.canUseRanged("player") ?? true,
       onStateChange: () => this.syncWeaponStatusHud(),
       onExtraKeyDown: (ev) => {
         if (this.isPaused || this.aerialDrop || this.combat?.matchResult !== "playing") return;
@@ -836,6 +849,7 @@ export class GameArenaScreen implements IGameScreen {
     this.playerHpName = document.getElementById("player-hp-name");
     this.playerHpText = document.getElementById("player-hp-text");
     this.playerHpFill = document.getElementById("player-hp-fill");
+    this.playerManaFill = document.getElementById("player-mana-fill");
     this.playerWeaponStatus = document.getElementById("player-weapon-status");
     this.enemyHpHud = document.getElementById("enemy-hp-hud");
     this.enemyHpName = document.getElementById("enemy-hp-name");
@@ -851,6 +865,11 @@ export class GameArenaScreen implements IGameScreen {
     this.radarViewport = document.getElementById("radar-viewport");
     this.radarMapCanvas = document.getElementById("radar-map-canvas") as HTMLCanvasElement | null;
     this.radarEnemyDot = document.getElementById("radar-enemy-dot");
+    this.operatorHud = document.getElementById("operator-comms-hud");
+    this.operatorTextEl = document.getElementById("operator-comms-text");
+    if (this.operatorHud) {
+      this.operatorHud.onclick = () => this.stopOperatorBriefing();
+    }
     this.syncRadarSize();
   }
 
@@ -984,6 +1003,49 @@ export class GameArenaScreen implements IGameScreen {
     document.body.classList.remove("cinematic-intro");
     this.camera.attachControl(this.canvas, true);
     this.syncCombatHud();
+    this.startOperatorBriefing();
+  }
+
+  private startOperatorBriefing(): void {
+    const hud = this.operatorHud;
+    const textEl = this.operatorTextEl;
+    if (!hud || !textEl) return;
+
+    this.stopOperatorBriefing();
+    textEl.textContent = "";
+    hud.classList.add("is-visible", "is-typing");
+
+    let idx = 0;
+    const typeNext = (): void => {
+      if (!this.operatorHud || !this.operatorTextEl) return;
+      idx++;
+      this.operatorTextEl.textContent = OPERATOR_MISSION_TEXT.slice(0, idx);
+      if (idx >= OPERATOR_MISSION_TEXT.length) {
+        this.operatorTypeTimer = null;
+        this.operatorHud.classList.remove("is-typing");
+        // Keep card visible long enough to read naturally (~5.5s after typing finishes)
+        this.operatorHideTimer = window.setTimeout(() => {
+          this.stopOperatorBriefing();
+        }, 5500);
+        return;
+      }
+      const ch = OPERATOR_MISSION_TEXT[idx - 1];
+      const delay = ch === "." ? 260 : ch === "," ? 140 : 28;
+      this.operatorTypeTimer = window.setTimeout(typeNext, delay);
+    };
+    this.operatorTypeTimer = window.setTimeout(typeNext, 260);
+  }
+
+  private stopOperatorBriefing(): void {
+    if (this.operatorTypeTimer !== null) {
+      window.clearTimeout(this.operatorTypeTimer);
+      this.operatorTypeTimer = null;
+    }
+    if (this.operatorHideTimer !== null) {
+      window.clearTimeout(this.operatorHideTimer);
+      this.operatorHideTimer = null;
+    }
+    this.operatorHud?.classList.remove("is-visible", "is-typing");
   }
 
   private setPaused(paused: boolean): void {
@@ -1131,6 +1193,13 @@ export class GameArenaScreen implements IGameScreen {
       this.playerHpHud?.classList.toggle("low-hp", snap.playerHp < 300);
     }
 
+    if (snap.playerMana !== this.lastPlayerMana) {
+      this.lastPlayerMana = snap.playerMana;
+      const manaPct = Math.max(0, Math.min(1, snap.playerMana / snap.playerMaxMana));
+      if (this.playerManaFill) this.playerManaFill.style.transform = `scaleX(${manaPct.toFixed(4)})`;
+      this.playerHpHud?.classList.toggle("low-mana", !snap.playerManaReady);
+    }
+
     if (snap.botHp !== this.lastBotHp) {
       this.lastBotHp = snap.botHp;
       const pct = Math.max(0, Math.min(1, snap.botHp / snap.botMaxHp));
@@ -1188,6 +1257,7 @@ export class GameArenaScreen implements IGameScreen {
     if (this.isResetting || !this.combat) return;
     this.isResetting = true;
     try {
+      this.stopOperatorBriefing();
       this.world?.dispose();
       this.world = await HarborWorld.createAsync(this.scene);
       this.renderRadarMap();
@@ -1220,6 +1290,7 @@ export class GameArenaScreen implements IGameScreen {
 
       this.combat.reset();
       this.lastPlayerHp = -1;
+      this.lastPlayerMana = -1;
       this.lastBotHp = -1;
       this.lastMatchResult = "";
       this.lastWeaponLabel = "__dirty__";
@@ -1261,12 +1332,15 @@ export class GameArenaScreen implements IGameScreen {
       this.camera.radius = DEFAULT_TPS_RADIUS;
       this.characterManager.syncInputUi();
       this.syncCombatHud();
+      this.startOperatorBriefing();
     } finally {
       this.isResetting = false;
     }
   }
 
   public dispose(): void {
+    this.stopOperatorBriefing();
+    if (this.operatorHud) this.operatorHud.onclick = null;
     document.body.classList.remove("cinematic-intro");
     if (this.resizeObserver) {
       this.engine.onResizeObservable.remove(this.resizeObserver);

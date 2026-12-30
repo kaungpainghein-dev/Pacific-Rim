@@ -14,6 +14,7 @@ export const COMBAT_PROFILES: Record<CharacterId, ICharacterCombatProfile> = {
     rangedDamage: 210,
     rangedBlockedDamage: 180,
     rangedRadius: 3.5,
+    rangedManaCost: 45,
   },
   obsidian: {
     maxHp: 1000,
@@ -29,6 +30,7 @@ export const COMBAT_PROFILES: Record<CharacterId, ICharacterCombatProfile> = {
     rangedDamage: 40,
     rangedBlockedDamage: 25,
     rangedRadius: 4.5,
+    rangedManaCost: 30,
   },
 };
 
