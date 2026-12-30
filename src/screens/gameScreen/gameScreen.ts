@@ -24,6 +24,8 @@ import { getGroundElevation } from "../../world/cityGrid";
 import { HARBOR_RAMP_START_Z, SEAWALL_Z } from "../../world/types";
 import { createFpsDetector, type IGameScreen, type ScreenId } from "../types";
 import {
+  getGraphicsPreset,
+  JAEGER_CONTROL_SPECS,
   mountScreenSlots,
   unmountScreenSlots,
   setCharActive,
@@ -53,47 +55,6 @@ const RADAR_WORLD_CENTER_Z = -220;
 const RADAR_PX_PER_M = 0.5;
 const OPERATOR_MISSION_TEXT =
   "An unidentified Kaiju-level virus has infected our Jaeger. To save the city, neutralize the infected Jaeger and come home safely.";
-
-const JAEGER_CONTROL_SPECS: Record<
-  CharacterId,
-  {
-    armSub: string;
-    fireSub: string | null;
-    meleeSub: string;
-    rows: readonly { key: string; action: string }[];
-  }
-> = {
-  gipsy: {
-    armSub: "Plasma",
-    fireSub: "Fire",
-    meleeSub: "Punch",
-    rows: [
-      { key: "WASD · Arrows", action: "Move" },
-      { key: "Q", action: "Toggle Sprint" },
-      { key: "F + Move", action: "Lateral Dodge" },
-      { key: "G (Hold)", action: "Armored Guard" },
-      { key: "Space", action: "Power Punch" },
-      { key: "E", action: "Arm Plasma" },
-      { key: "R", action: "Fire Plasma" },
-      { key: "Esc", action: "Pause" },
-    ],
-  },
-  obsidian: {
-    armSub: "Missiles",
-    fireSub: "Fire",
-    meleeSub: "Slash",
-    rows: [
-      { key: "WASD · Arrows", action: "Move" },
-      { key: "Q", action: "Toggle Sprint" },
-      { key: "F + Move", action: "Lateral Dodge" },
-      { key: "G (Hold)", action: "Dual-Blade Guard" },
-      { key: "Space", action: "2-Hit Sword Combo" },
-      { key: "E", action: "Open Missile Pods" },
-      { key: "R", action: "Fire Missiles" },
-      { key: "Esc", action: "Pause" },
-    ],
-  },
-};
 
 export class GameArenaScreen implements IGameScreen {
   public readonly id: ScreenId = "game";
@@ -158,9 +119,11 @@ export class GameArenaScreen implements IGameScreen {
   private enemyHpHud: HTMLElement | null = null;
   private enemyHpName: HTMLElement | null = null;
   private enemyHpFill: HTMLElement | null = null;
+  private matchBackdrop: HTMLElement | null = null;
   private matchModal: HTMLElement | null = null;
   private matchTitle: HTMLElement | null = null;
   private matchSub: HTMLElement | null = null;
+  private pauseBackdrop: HTMLElement | null = null;
   private pauseModal: HTMLElement | null = null;
   private pauseMainView: HTMLElement | null = null;
   private pauseControlsView: HTMLElement | null = null;
@@ -550,9 +513,12 @@ export class GameArenaScreen implements IGameScreen {
 
     this.stormSky = new StormSky(this.scene);
 
+    const isLow = getGraphicsPreset() === "low";
+    this.engine.setHardwareScalingLevel(isLow ? 1.25 : 1);
+
     const glow = new GlowLayer("plasmaGlow", this.scene, {
-      mainTextureFixedSize: 128,
-      blurKernelSize: 6,
+      mainTextureFixedSize: isLow ? 64 : 128,
+      blurKernelSize: isLow ? 4 : 6,
     });
     glow.intensity = 1.05;
     glow.setExcludedByDefault(true);
@@ -864,9 +830,11 @@ export class GameArenaScreen implements IGameScreen {
     this.enemyHpHud = document.getElementById("enemy-hp-hud");
     this.enemyHpName = document.getElementById("enemy-hp-name");
     this.enemyHpFill = document.getElementById("enemy-hp-fill");
+    this.matchBackdrop = document.getElementById("match-result-backdrop");
     this.matchModal = document.getElementById("match-result-modal");
     this.matchTitle = document.getElementById("match-result-title");
     this.matchSub = document.getElementById("match-result-sub");
+    this.pauseBackdrop = document.getElementById("pause-backdrop");
     this.pauseModal = document.getElementById("pause-modal");
     this.pauseMainView = document.getElementById("pause-main-view");
     this.pauseControlsView = document.getElementById("pause-controls-view");
@@ -1062,6 +1030,9 @@ export class GameArenaScreen implements IGameScreen {
     if (this.combat?.matchResult !== "playing" && paused) return;
     this.isPaused = paused;
     if (!paused) this.showPauseControls(false);
+    if (this.pauseBackdrop) {
+      this.pauseBackdrop.hidden = !paused;
+    }
     if (this.pauseModal) {
       this.pauseModal.style.display = paused ? "block" : "none";
     }
@@ -1219,6 +1190,7 @@ export class GameArenaScreen implements IGameScreen {
     if (snap.matchResult !== this.lastMatchResult) {
       this.lastMatchResult = snap.matchResult;
       if (snap.matchResult === "playing") {
+        if (this.matchBackdrop) this.matchBackdrop.hidden = true;
         if (this.matchModal) this.matchModal.style.display = "none";
       } else {
         const won = snap.matchResult === "victory";
@@ -1231,6 +1203,7 @@ export class GameArenaScreen implements IGameScreen {
             ? "Enemy Jaeger neutralized in Hong Kong Harbor."
             : "Your Jaeger has fallen. Ready to redeploy?";
         }
+        if (this.matchBackdrop) this.matchBackdrop.hidden = false;
         if (this.matchModal) {
           this.matchModal.style.display = "block";
         }

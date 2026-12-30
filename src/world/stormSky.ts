@@ -7,6 +7,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3, Color4, Vector3 } from "@babylonjs/core/Maths/math";
+import { getGraphicsPreset } from "../ui/sharedUi";
 
 /**
  * Procedural night skybox: 2K starry sky dome, cratered Moon + halo, and drifting storm clouds.
@@ -115,13 +116,16 @@ export class StormSky {
     this.cloudMat = cloudMat;
     this.materials.push(cloudMat);
 
+    const isLow = getGraphicsPreset() === "low";
+
     // Soft low-lying sea & mid-tower mist veils drifting past Jaeger legs and skyscraper silhouettes
     this.mistTex = this.createMistVeilTexture(scene);
-    const mistSpecs = [
+    const allMistSpecs = [
       { y: 17.5, z: -150, w: 980, d: 680, alpha: 0.22 },
       { y: 34.0, z: -260, w: 1050, d: 720, alpha: 0.14 },
       { y: 74.0, z: -320, w: 1180, d: 820, alpha: 0.08 },
     ];
+    const mistSpecs = isLow ? allMistSpecs.slice(0, 1) : allMistSpecs;
     mistSpecs.forEach((spec, idx) => {
       const mistMat = new StandardMaterial(`harborMistMat_${idx}`, scene);
       mistMat.disableLighting = true;
@@ -148,7 +152,7 @@ export class StormSky {
 
     // Camera-following rain volume (single draw call, angled streaks matching storm drift)
     const rainTex = this.createRainStreakTexture(scene);
-    const rain = new ParticleSystem("harborRain", 800, scene);
+    const rain = new ParticleSystem("harborRain", isLow ? 240 : 800, scene);
     rain.particleTexture = rainTex;
     rain.emitter = this.rainEmitterPos;
     rain.minEmitBox = new Vector3(-120, 48, -120);
@@ -164,7 +168,7 @@ export class StormSky {
     rain.maxScaleY = 1.7;
     rain.minLifeTime = 0.55;
     rain.maxLifeTime = 0.95;
-    rain.emitRate = 720;
+    rain.emitRate = isLow ? 200 : 720;
     rain.direction1 = new Vector3(18, -145, -10);
     rain.direction2 = new Vector3(26, -175, 10);
     rain.minEmitPower = 1.0;

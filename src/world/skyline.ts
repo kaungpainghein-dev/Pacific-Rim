@@ -11,6 +11,7 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Vector3, Color3, Matrix, Quaternion } from "@babylonjs/core/Maths/math";
+import { getGraphicsPreset } from "../ui/sharedUi";
 import { SEAWALL_DECK_Y } from "./types";
 import {
   BUILDING_VARIANT_IDS,
@@ -87,6 +88,7 @@ export class SkylineManager {
   private chunkMaterial: StandardMaterial;
   private dustTexture: DynamicTexture;
   private windowEmissiveTexture: DynamicTexture;
+  private readonly extraTextures: DynamicTexture[];
   private beaconTime: number = 0;
 
   private rubbleBuffer: Float32Array;
@@ -106,12 +108,14 @@ export class SkylineManager {
     layout: ICityLayout,
     variantGroups: Record<BuildingVariantId, IVariantGroup>,
     variantMaterials: Material[],
-    windowEmissiveTexture: DynamicTexture
+    windowEmissiveTexture: DynamicTexture,
+    extraTextures: DynamicTexture[] = []
   ) {
     this.layout = layout;
     this.variantGroups = variantGroups;
     this.variantMaterials = variantMaterials;
     this.windowEmissiveTexture = windowEmissiveTexture;
+    this.extraTextures = extraTextures;
 
     for (const id of BUILDING_VARIANT_IDS) {
       for (const m of this.variantGroups[id].meshes) {
@@ -265,34 +269,209 @@ export class SkylineManager {
       counts[b.variantId]++;
     }
 
+    const isLow = getGraphicsPreset() === "low";
     const windowEmissiveTexture = SkylineManager.createOccupiedWindowEmissiveTex(scene);
-    const loaded = await Promise.all(
-      BUILDING_VARIANT_IDS.map((id) =>
-        SkylineManager.loadNormalizedVariant(scene, id, windowEmissiveTexture)
-      )
-    );
+    const loaded = isLow
+      ? BUILDING_VARIANT_IDS.map((id) => SkylineManager.createProceduralVariant(scene, id))
+      : await Promise.all(
+          BUILDING_VARIANT_IDS.map((id) =>
+            SkylineManager.loadNormalizedVariant(scene, id, windowEmissiveTexture)
+          )
+        );
 
     const variantGroups = {} as Record<BuildingVariantId, IVariantGroup>;
     const variantMaterials: Material[] = [];
+    const extraTextures: DynamicTexture[] = [];
     for (let i = 0; i < BUILDING_VARIANT_IDS.length; i++) {
       const id = BUILDING_VARIANT_IDS[i];
+      const item = loaded[i];
       variantGroups[id] = {
-        meshes: loaded[i].meshes,
-        glowMeshes: loaded[i].glowMeshes,
+        meshes: item.meshes,
+        glowMeshes: item.glowMeshes,
         buffer: new Float32Array(Math.max(1, counts[id]) * 16),
         count: 0,
       };
-      variantMaterials.push(...loaded[i].materials);
+      variantMaterials.push(...item.materials);
+      if (item.textures) extraTextures.push(...item.textures);
     }
 
-    return new SkylineManager(scene, layout, variantGroups, variantMaterials, windowEmissiveTexture);
+    return new SkylineManager(
+      scene,
+      layout,
+      variantGroups,
+      variantMaterials,
+      windowEmissiveTexture,
+      extraTextures
+    );
+  }
+
+  /**
+   * Lightweight 12-tri procedural skyscraper for mobile matching modern_building.glb's night facade:
+   * steel columns/spandrels, scattered ceiling-lit white office windows, bright lobby strip, concrete roof.
+   */
+  private static createProceduralVariant(
+    scene: Scene,
+    variantId: BuildingVariantId
+  ): { meshes: Mesh[]; glowMeshes: Mesh[]; materials: Material[]; textures: DynamicTexture[] } {
+    const size = 512;
+    const roofBandPx = 30;
+    const lobbyTopPx = 486;
+
+    const albedoTex = new DynamicTexture(`bldg_${variantId}_proc_albedo`, size, scene, true);
+    const emisTex = new DynamicTexture(`bldg_${variantId}_proc_emis`, size, scene, true);
+    const aCtx = albedoTex.getContext();
+    const eCtx = emisTex.getContext();
+
+    // Dark concrete roof strip (canvas y=0..30 -> UV v=0.94..1.00)
+    aCtx.fillStyle = "#171c24";
+    aCtx.fillRect(0, 0, size, size);
+    eCtx.fillStyle = "#000000";
+    eCtx.fillRect(0, 0, size, size);
+
+    // Structural gunmetal-steel frame matching modern_building.glb corridors & mullions
+    aCtx.fillStyle = "#222934";
+    aCtx.fillRect(0, roofBandPx, size, size - roofBandPx);
+
+    const cols = 12;
+    const floors = 24;
+    const bodyH = lobbyTopPx - roofBandPx;
+    const cellW = size / cols;
+    const cellH = bodyH / floors;
+
+    let seed = 4177;
+    const rnd = () => {
+      seed = (seed * 9301 + 49297) % 233280;
+      return seed / 233280;
+    };
+
+    for (let f = 0; f < floors; f++) {
+      const y = roofBandPx + f * cellH;
+      // Subtle floor-band ledge highlight matching horizontal exterior corridor ribs
+      aCtx.fillStyle = "#364050";
+      aCtx.fillRect(0, y, size, 2);
+
+      const floorBias = Math.abs(Math.sin(f * 12.9898 + 131) * 43758.5453) % 1;
+      const litChance = floorBias > 0.72 ? 0.52 : floorBias < 0.22 ? 0.14 : 0.30;
+
+      for (let c = 0; c < cols; c++) {
+        const x = c * cellW;
+        const padX = 4;
+        const padTop = 4;
+        const padBot = 3;
+        const wx = x + padX;
+        const wy = y + padTop;
+        const ww = cellW - padX * 2;
+        const wh = cellH - padTop - padBot;
+
+        // Vertical structural column highlight edge
+        aCtx.fillStyle = "#2f3846";
+        aCtx.fillRect(x, y, 2, cellH);
+
+        const isLit = rnd() < litChance;
+        if (isLit) {
+          const grad = aCtx.createLinearGradient(0, wy, 0, wy + wh);
+          grad.addColorStop(0.0, "#f5f8fc");
+          grad.addColorStop(0.28, "#cdd8e6");
+          grad.addColorStop(0.68, "#455060");
+          grad.addColorStop(1.0, "#121822");
+          aCtx.fillStyle = grad;
+          aCtx.fillRect(wx, wy, ww, wh);
+
+          const eGrad = eCtx.createLinearGradient(0, wy, 0, wy + wh);
+          eGrad.addColorStop(0.0, "#ffffff");
+          eGrad.addColorStop(0.22, "#dfe7f0");
+          eGrad.addColorStop(0.55, "#4c5664");
+          eGrad.addColorStop(1.0, "#080c12");
+          eCtx.fillStyle = eGrad;
+          eCtx.fillRect(wx, wy, ww, wh);
+        } else {
+          const dGrad = aCtx.createLinearGradient(0, wy, 0, wy + wh);
+          dGrad.addColorStop(0.0, "#182234");
+          dGrad.addColorStop(1.0, "#0a0f18");
+          aCtx.fillStyle = dGrad;
+          aCtx.fillRect(wx, wy, ww, wh);
+        }
+      }
+    }
+
+    // Bright ground-floor lobby strip broken by dark columns (matching light.001)
+    aCtx.fillStyle = "#eef4fc";
+    aCtx.fillRect(0, lobbyTopPx + 3, size, size - lobbyTopPx - 5);
+    eCtx.fillStyle = "#e8f0ff";
+    eCtx.fillRect(0, lobbyTopPx + 3, size, size - lobbyTopPx - 5);
+    aCtx.fillStyle = "#1d2430";
+    eCtx.fillStyle = "#000000";
+    for (let c = 0; c <= cols; c++) {
+      const px = c * cellW - 2;
+      aCtx.fillRect(px, lobbyTopPx, 5, size - lobbyTopPx);
+      eCtx.fillRect(px, lobbyTopPx, 5, size - lobbyTopPx);
+    }
+
+    albedoTex.update();
+    emisTex.update();
+
+    const wallVMax = 1 - roofBandPx / size;
+    const box = MeshBuilder.CreateBox(
+      `bldg_${variantId}_proc`,
+      { width: 1, height: 1, depth: 1 },
+      scene
+    );
+    box.position.y = 0.5;
+    box.bakeCurrentTransformIntoVertices();
+
+    // Assign world-axis UVs directly so v=0 is always the ground lobby and u matches 46m/88m wall widths
+    const positions = box.getVerticesData("position");
+    const normals = box.getVerticesData("normal");
+    const uvs = box.getVerticesData("uv");
+    if (positions && normals && uvs) {
+      const roofV = 1 - (roofBandPx * 0.5) / size;
+      for (let i = 0; i < positions.length / 3; i++) {
+        const px = positions[i * 3];
+        const py = positions[i * 3 + 1];
+        const pz = positions[i * 3 + 2];
+        const nx = Math.abs(normals[i * 3]);
+        const ny = Math.abs(normals[i * 3 + 1]);
+        if (ny > 0.5) {
+          uvs[i * 2] = 0.5;
+          uvs[i * 2 + 1] = roofV;
+        } else if (nx > 0.5) {
+          // ±X walls span modelDepth (88m) -> full 12 columns
+          uvs[i * 2] = pz + 0.5;
+          uvs[i * 2 + 1] = py * wallVMax;
+        } else {
+          // ±Z walls span modelWidth (46m) -> 6 columns (same real-world bay width)
+          uvs[i * 2] = (px + 0.5) * 0.5;
+          uvs[i * 2 + 1] = py * wallVMax;
+        }
+      }
+      box.setVerticesData("uv", uvs);
+    }
+    box.refreshBoundingInfo();
+    box.isPickable = false;
+
+    const mat = new StandardMaterial(`bldg_${variantId}_proc_mat`, scene);
+    mat.diffuseTexture = albedoTex;
+    mat.emissiveTexture = emisTex;
+    mat.diffuseColor = new Color3(0.90, 0.94, 1.0);
+    mat.emissiveColor = new Color3(0.95, 0.97, 1.0);
+    mat.specularColor = new Color3(0.22, 0.28, 0.36);
+    mat.specularPower = 48;
+    mat.backFaceCulling = true;
+    box.material = mat;
+
+    return {
+      meshes: [box],
+      glowMeshes: [],
+      materials: [mat],
+      textures: [albedoTex, emisTex],
+    };
   }
 
   private static async loadNormalizedVariant(
     scene: Scene,
     variantId: BuildingVariantId,
     windowEmissiveTexture: DynamicTexture
-  ): Promise<{ meshes: Mesh[]; glowMeshes: Mesh[]; materials: Material[] }> {
+  ): Promise<{ meshes: Mesh[]; glowMeshes: Mesh[]; materials: Material[]; textures?: DynamicTexture[] }> {
     const spec = BUILDING_VARIANT_SPECS[variantId];
     const result = await ImportMeshAsync(`${spec.assetPath}${spec.fileName}`, scene);
 
@@ -1067,5 +1246,8 @@ export class SkylineManager {
     this.chunkMaterial.dispose();
     this.dustTexture.dispose();
     this.windowEmissiveTexture.dispose();
+    for (const tex of this.extraTextures) {
+      tex.dispose();
+    }
   }
 }

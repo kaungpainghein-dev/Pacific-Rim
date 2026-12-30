@@ -309,7 +309,10 @@ export class AerialDropSequence {
       this.stage = "done";
       camera.alpha = Math.PI / 2;
       player.setMode?.("idle");
-      for (const spot of this.chopperLights) spot.intensity = 0;
+      for (const spot of this.chopperLights) {
+        spot.intensity = 0;
+        spot.setEnabled(false);
+      }
       for (const root of this.rootNodes) root.setEnabled(false);
       return false;
     }
@@ -322,7 +325,10 @@ export class AerialDropSequence {
     player.rotation.y = 0;
     player.setMode?.("idle");
     for (const c of this.cables) c.setEnabled(false);
-    for (const spot of this.chopperLights) spot.intensity = 0;
+    for (const spot of this.chopperLights) {
+      spot.intensity = 0;
+      spot.setEnabled(false);
+    }
     for (const root of this.rootNodes) root.setEnabled(false);
   }
 

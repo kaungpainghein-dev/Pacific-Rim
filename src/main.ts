@@ -5,7 +5,13 @@ import type { IGameLaunchOptions, IGameScreen, ScreenId } from "./screens/types"
 import { DevSandboxScreen } from "./screens/devScreen/devScreen";
 import { GameArenaScreen } from "./screens/gameScreen/gameScreen";
 import { HangarScreen } from "./screens/hangarScreen/hangarScreen";
-import { hideLoadingScreen, mountSharedUi, setLoadingProgress, showLoadingScreen } from "./ui/sharedUi";
+import {
+  ArrowShrinkIcon,
+  FullScreenIcon,
+  PauseIcon,
+  SidebarLeftIcon,
+} from "@hugeicons/core-free-icons";
+import { getGraphicsPreset, hideLoadingScreen, mountSharedUi, renderHugeIcon, setLoadingProgress, showLoadingScreen } from "./ui/sharedUi";
 
 class PacificRimApp {
   private canvas: HTMLCanvasElement;
@@ -122,11 +128,17 @@ class PacificRimApp {
     const syncToggleLabel = () => {
       if (!uiOverlay || !btnToggleSidebar) return;
       document.body.classList.toggle("mobile-layout", isMobileLayout());
+      this.engine.setHardwareScalingLevel(getGraphicsPreset() === "low" ? 1.25 : 1);
       const isVisible = isMobileLayout()
         ? uiOverlay.classList.contains("mobile-open")
         : !uiOverlay.classList.contains("collapsed");
-      btnToggleSidebar.textContent = isVisible ? "Hide Panel" : "Show Panel";
+      const label = isVisible ? "Hide Panel" : "Show Panel";
+      btnToggleSidebar.innerHTML = `${renderHugeIcon(SidebarLeftIcon, 14, "ui-btn-icon")}<span>${label}</span>`;
     };
+    const btnPauseArena = document.getElementById("btn-pause-arena");
+    if (btnPauseArena) {
+      btnPauseArena.innerHTML = `${renderHugeIcon(PauseIcon, 14, "ui-btn-icon")}<span>Pause</span>`;
+    }
 
     btnHangar?.addEventListener("click", () => this.switchScreen("hangar"));
     btnDev?.addEventListener("click", () => this.switchScreen("dev"));
@@ -163,11 +175,13 @@ class PacificRimApp {
           const isFs = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
           if (!isFs) lockedMobileForFs = false;
           btnFullscreen.classList.toggle("active", isFs);
-          btnFullscreen.textContent = isFs ? "✕" : "⛶";
+          btnFullscreen.innerHTML = renderHugeIcon(isFs ? ArrowShrinkIcon : FullScreenIcon, 15, "ui-btn-icon");
           btnFullscreen.title = isFs ? "Exit Fullscreen" : "Enter Fullscreen";
+          btnFullscreen.setAttribute("aria-label", isFs ? "Exit Fullscreen" : "Enter Fullscreen");
           syncToggleLabel();
           this.engine.resize();
         };
+        btnFullscreen.innerHTML = renderHugeIcon(FullScreenIcon, 15, "ui-btn-icon");
         btnFullscreen.addEventListener("click", () => {
           const isFs = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
           if (isFs) {

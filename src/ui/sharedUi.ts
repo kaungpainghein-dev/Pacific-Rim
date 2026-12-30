@@ -4,6 +4,69 @@ import topRightHudHtml from "./topRightHud.html?raw";
 import mobileControlsHtml from "./mobileControls.html?raw";
 import type { CharacterId, ICharacterDefinition } from "../characters/characterManager";
 
+export type GraphicsPreset = "high" | "low";
+
+const GRAPHICS_PRESET_KEY = "prnb_graphics_preset";
+
+export function getGraphicsPreset(): GraphicsPreset {
+  try {
+    const saved = localStorage.getItem(GRAPHICS_PRESET_KEY);
+    if (saved === "high" || saved === "low") return saved;
+  } catch {
+    // Ignore storage access errors in restricted webviews
+  }
+  return document.body.classList.contains("mobile-layout") ? "low" : "high";
+}
+
+export function setGraphicsPreset(preset: GraphicsPreset): void {
+  try {
+    localStorage.setItem(GRAPHICS_PRESET_KEY, preset);
+  } catch {
+    // Ignore storage access errors in restricted webviews
+  }
+}
+
+export const JAEGER_CONTROL_SPECS: Record<
+  CharacterId,
+  {
+    armSub: string;
+    fireSub: string | null;
+    meleeSub: string;
+    rows: readonly { key: string; action: string }[];
+  }
+> = {
+  gipsy: {
+    armSub: "Plasma",
+    fireSub: "Fire",
+    meleeSub: "Punch",
+    rows: [
+      { key: "WASD · Arrows", action: "Move" },
+      { key: "Q", action: "Toggle Sprint" },
+      { key: "F + Move", action: "Lateral Dodge" },
+      { key: "G (Hold)", action: "Armored Guard" },
+      { key: "Space", action: "Power Punch" },
+      { key: "E", action: "Arm Plasma" },
+      { key: "R", action: "Fire Plasma" },
+      { key: "Esc", action: "Pause" },
+    ],
+  },
+  obsidian: {
+    armSub: "Missiles",
+    fireSub: "Fire",
+    meleeSub: "Slash",
+    rows: [
+      { key: "WASD · Arrows", action: "Move" },
+      { key: "Q", action: "Toggle Sprint" },
+      { key: "F + Move", action: "Lateral Dodge" },
+      { key: "G (Hold)", action: "Dual-Blade Guard" },
+      { key: "Space", action: "2-Hit Sword Combo" },
+      { key: "E", action: "Open Missile Pods" },
+      { key: "R", action: "Fire Missiles" },
+      { key: "Esc", action: "Pause" },
+    ],
+  },
+};
+
 /**
  * Mounts persistent shared chrome (sidebar frame, top-right HUD, mobile controls) once without touching #renderCanvas.
  */
@@ -110,6 +173,22 @@ export function setStatusBadge(
     badge.style.background = "rgba(56, 189, 248, 0.15)";
     badge.style.color = "#38bdf8";
   }
+}
+
+export type HugeIconData = ReadonlyArray<readonly [string, Record<string, string | number | undefined>]>;
+
+export function renderHugeIcon(icon: HugeIconData, size: number = 14, className: string = ""): string {
+  const body = icon
+    .map(([tag, attrs]) => {
+      const a = Object.entries(attrs)
+        .filter(([k, v]) => k !== "key" && v !== undefined)
+        .map(([k, v]) => `${k.replace(/([A-Z])/g, "-$1").toLowerCase()}="${String(v)}"`)
+        .join(" ");
+      return `<${tag} ${a} />`;
+    })
+    .join("");
+  const cls = className ? ` class="${className}"` : "";
+  return `<svg${cls} viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
 export function setModelStats(html: string): void {
