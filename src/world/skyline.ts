@@ -65,6 +65,8 @@ interface IVariantGroup {
   glowMeshes: Mesh[];
   buffer: Float32Array;
   count: number;
+  bucketBuffers?: Float32Array[];
+  instanceBucket?: Array<{ meshIdx: number; slot: number }>;
 }
 
 const COLLAPSE_POOL_SIZE = 4;
@@ -881,17 +883,23 @@ export class SkylineManager {
           group.meshes.length === PROCEDURAL_BUILDING_TEXTURES.length &&
           group.meshes.every((m) => m.name.includes("_proc"));
         if (isProceduralSplit) {
-          // Randomly assign each building to exactly one of the 4 facade textures (no overlapping boxes)
+          // Randomly assign each building to exactly one of the 4 facade textures and track (meshIdx, slot) for collapse hiding
           const buckets: number[][] = group.meshes.map(() => []);
+          const instanceBucket: Array<{ meshIdx: number; slot: number }> = [];
           for (let i = 0; i < group.count; i++) {
             const pick = Math.floor(Math.random() * group.meshes.length);
-            const off = i * 16;
             const dst = buckets[pick];
+            const slot = dst.length / 16;
+            instanceBucket.push({ meshIdx: pick, slot });
+            const off = i * 16;
             for (let f = 0; f < 16; f++) dst.push(group.buffer[off + f]);
           }
+          const bucketBuffers = buckets.map((arr) => new Float32Array(arr));
+          group.bucketBuffers = bucketBuffers;
+          group.instanceBucket = instanceBucket;
           group.meshes.forEach((m, idx) => {
-            if (buckets[idx].length > 0) {
-              m.thinInstanceSetBuffer("matrix", new Float32Array(buckets[idx]), 16, false);
+            if (bucketBuffers[idx].length > 0) {
+              m.thinInstanceSetBuffer("matrix", bucketBuffers[idx], 16, false);
               m.thinInstanceRefreshBoundingInfo(true);
               m.alwaysSelectAsActiveMesh = true;
               m.thinInstanceEnablePicking = true;
@@ -1097,13 +1105,20 @@ export class SkylineManager {
     b.destroyed = true;
     b.hp = 0;
 
-    // Zero out scale in the shared thinInstance buffer so every material part of this building vanishes together
+    // Zero out scale in the matching thinInstance buffer (shared buffer or split procedural bucket) so the building vanishes immediately
     const group = this.variantGroups[b.variantId];
-    const off = b.instanceIndex * 16;
     this.tmpPos.set(b.cx, SEAWALL_DECK_Y - 500, b.cz);
     this.tmpScale.set(0, 0, 0);
     Matrix.ComposeToRef(this.tmpScale, this.qIdentity, this.tmpPos, this.tmpMat);
-    for (let f = 0; f < 16; f++) group.buffer[off + f] = this.tmpMat.m[f];
+    const bucketInfo = group.instanceBucket?.[b.instanceIndex];
+    if (group.bucketBuffers && bucketInfo) {
+      const targetBuf = group.bucketBuffers[bucketInfo.meshIdx];
+      const bOff = bucketInfo.slot * 16;
+      for (let f = 0; f < 16; f++) targetBuf[bOff + f] = this.tmpMat.m[f];
+    } else {
+      const off = b.instanceIndex * 16;
+      for (let f = 0; f < 16; f++) group.buffer[off + f] = this.tmpMat.m[f];
+    }
     touchedVariants.add(b.variantId);
     const rOff = b.id * 16;
     for (let f = 0; f < 16; f++) {
@@ -1131,6 +1146,11 @@ export class SkylineManager {
     fx.proxyRoot.scaling.set(b.modelWidth, b.height, b.modelDepth);
     fx.proxyRoot.position.set(b.cx, SEAWALL_DECK_Y, b.cz);
     fx.proxyRoot.rotation.set(0, b.rotY, 0);
+    // For split procedural buckets, show only the proxy child matching this building's facade texture
+    const proxyChildren = fx.proxyRoot.getChildMeshes(false);
+    for (let p = 0; p < proxyChildren.length; p++) {
+      proxyChildren[p].setEnabled(bucketInfo ? p === bucketInfo.meshIdx : true);
+    }
     fx.proxyRoot.setEnabled(true);
 
     // Tight demolition smoke constrained within half the building footprint & height, climbing vertically
